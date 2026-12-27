@@ -4,10 +4,16 @@ A customer describes a problem at home. Four agents prepare a quote, and three p
 the customer, a technical reviewer and a commercial reviewer. **The proposal only goes out
 after both reviewers approve the same version**, in any order, hours or days apart.
 
+![The page of the demo. The title says: Sarah answered. Waiting for Michael. The proposal is blocked until then. On the left, each step of the four agents and the three people. On the right, the inbox, with the interview of Michael to open.](../images/waiting-for-michael.png)
+
+## The process
+
 ```mermaid
 flowchart TD
     triage[Manager: which services?] --> ask[Plumber, electrician and painter write questions]
     ask --> details([John chooses services, gives details and photos])
+    triage -->|none| done
+    details -->|no service| done
     details --> estimate[Plumber, electrician and painter estimate]
     estimate --> calculate[Calculator adds it up]
     calculate --> technical([Sarah: technical review])
@@ -18,6 +24,7 @@ flowchart TD
     revise --> estimate
     evaluate -->|two approvals| consolidate[Manager: does it fit together?]
     consolidate -->|no| revise
+    consolidate -->|still no, after two times| done
     consolidate -->|yes| proposal([John accepts and pays, or not])
     proposal -->|wants a change| revise
     proposal --> done[Contracted or closed]
@@ -25,6 +32,13 @@ flowchart TD
     classDef human fill:#FFE6DA,stroke:#FF6B2C,color:#111111
     class details,technical,commercial,proposal human
 ```
+
+The rounded boxes are interviews. This is what a real run left in "What happened":
+
+![Version 1, $1,143: Sarah and Michael approve. The final check sends it back, because nobody closes the opening that the plumber cuts. Version 2, $1,293: Sarah approves, Michael asks for changes. Version 3, $1,482.60: both approve, and the deposit of $741.30 is confirmed.](../images/three-versions.png)
+
+Two things made a new version. The manager saw that the plumber cuts an opening that nobody
+closes. Then Michael asked for other prices, and only the painter worked again.
 
 ## Run it
 
@@ -43,7 +57,9 @@ Open http://localhost:8000 and send the example. You play the three people: each
 opens in a new tab, and the page follows the agents.
 
 > Each request creates **four real interviews**, which count in the monthly limit of your
-> plan. A new version adds two, or three when the customer asks for it.
+> plan. A new version adds two, or three when the customer asks for it. The final check of the
+> manager can also ask for a new version, at most twice. If the parts still do not fit
+> together, the request closes.
 
 ### Try to break it
 
@@ -65,7 +81,7 @@ opens in a new tab, and the page follows the agents.
 | Resume the right pause | `Command(resume={interrupt_id: answers})`, with the id of the pause |
 | Two answers at once | InputLayer gives each interview to one process (`claim`), and a lock resumes each request one at a time |
 | An old approval | The key of each interview has the version: `technical-v2` |
-| A step that fails | LangGraph goes on from the last step that worked. After 3 failures the page shows why, with **Retry** |
+| A step that fails | LangGraph goes on from the last step that worked. After 3 failures, or at once when InputLayer refuses the call, the page shows why, with **Retry** |
 
 **The model proposes, and code does the math.** The specialists return items, quantities,
 prices and hours. [`calculator.py`](app/calculator.py) adds them. Prices are illustrative.
@@ -76,6 +92,30 @@ customer wants it (`show_if`). What the customer already wrote is filled in
 
 **The proposal has one source.** [`proposal.py`](app/proposal.py) writes Markdown. The page
 shows all of it, and the last interview shows it in parts, before the decision.
+
+### Two people, one graph
+
+```mermaid
+sequenceDiagram
+    actor S as Sarah
+    actor M as Michael
+    participant I as InputLayer
+    participant G as LangGraph
+    G->>I: Create the technical and the commercial review
+    Note over G: Two pauses, each one with its id
+    S->>I: Approves
+    G->>I: Claim the review of Sarah
+    I-->>G: Answers
+    G->>G: Resume only the pause of Sarah, and save
+    Note over G: The proposal is blocked, also if the server restarts
+    M->>I: Approves
+    G->>I: Claim the review of Michael
+    I-->>G: Answers
+    G->>G: Resume the pause of Michael
+    Note over G: Both answered: the graph goes on
+```
+
+### Files
 
 | File | What it has |
 |---|---|
@@ -103,8 +143,8 @@ test.
 
 - The page has no login: whoever opens it sees every request. The link of an interview is the
   only thing that identifies the person who answers.
-- The page asks InputLayer for news every 10 seconds, only for the open request. With a public
-  https address, register `https://<your address>/inputlayer-webhook` in your agent, and put
+- The server asks InputLayer for news every 10 seconds for the open request, and every 5
+  minutes for the others. With a public https address, register `https://<your address>/inputlayer-webhook` in your agent, and put
   the secret and the host name in `.env` (`INPUTLAYER_WEBHOOK_SECRET`, `ALLOWED_HOSTS`).
 - Use one server process: the lock is in memory. For more, use Postgres and a shared lock.
 - If the process dies right after it creates an interview, the step runs again and creates

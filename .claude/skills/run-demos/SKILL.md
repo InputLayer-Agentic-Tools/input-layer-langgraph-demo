@@ -18,8 +18,8 @@ repository.
 - **Keys stay with the person.** They write them in `.env`, in their editor. Do not read or
   print that file, and do not ask for a key in the chat. `keys.sh` says which ones are filled.
 - **Each interview is real** and counts in the monthly limit of their InputLayer plan: one for
-  the supplier, four for the renovation, and two or three more for each new version. Say it
-  before you start, and do not start another run without a reason.
+  the supplier, or more if the agent asks again; four for the renovation, and two or three more
+  for each new version. Say it, and wait for a yes before each run.
 - **The answers are theirs.** Do not answer an interview yourself unless they ask.
 
 ## 1. Prepare
@@ -56,7 +56,8 @@ start this in the background, so that they do not have to come back and tell you
 (cd supplier-registration && uv run python -m app.main watch)
 ```
 
-It ends when no interview is waiting. A new link means that the agent asked again.
+Read its output while it runs. If the agent asks again, it prints a new link and keeps waiting:
+give them that link. It ends when no interview of this database is waiting, also from older runs.
 
 ## 3. Renovation quote
 
@@ -67,13 +68,21 @@ Run it in the background, and open http://localhost:8000 in their browser:
 ```
 
 `PORT=8001` changes the port. They send the example and play the three people, and the page
-gives each link. Suggest this path, which shows the most:
+gives each link. Suggest this path, which shows the most and creates six interviews:
 
-1. As John, choose the three services. A photo is welcome.
+1. As John, choose the three services. A photo is welcome: wait until it is uploaded before you
+   go on, or it is lost.
 2. As Sarah, approve. The page says that the proposal is blocked until Michael answers.
 3. As Michael, ask for changes in **Lighting**: "John already bought the LED spots. Take them
    out and keep the labor". Only the electrician works again, and both get version 2.
-4. As Sarah and Michael, approve version 2. As John, accept. No money moves.
+4. As Sarah and Michael, approve version 2.
+5. As John, accept. If the payment screen appears, it is in test mode: the card is
+   `4242 4242 4242 4242`, with any future date and any security code. Without test payments in
+   their workspace, a message takes its place. No money moves in either case.
+
+The final check of the manager can send the quote back by itself, at most twice. Each time adds
+a version and two interviews. It is not an error: "What happened" says why. If the parts still
+do not fit together after that, the request closes.
 
 An answer appears in the page in about 10 seconds, or at once when they come back to its tab.
 Stop the server when they finish. The requests stay in `renovation-quote/data`.
@@ -82,11 +91,12 @@ Stop the server when they finish. The requests stay in `renovation-quote/data`.
 
 | What appears | What it is |
 |---|---|
+| `API key required for Gemini` | `GEMINI_API_KEY` is empty |
 | `Set INPUTLAYER_API_KEY in .env` | The key is empty |
-| 401 from InputLayer | Wrong key. They create another in the agent's **API key** page |
-| `API_KEY_INVALID` from Gemini | Wrong key, or one of another Google product |
-| 429 from Gemini | The free limit of AI Studio. Wait a minute, then `watch` or **Retry**: the answers are safe |
-| `monthly_limit_reached` | InputLayer limits interviews by month. **Usage** shows it |
+| 401 from InputLayer | Wrong key. They create another in the agent's **API key** page. Restart the server after they save it: the request goes on |
+| `API_KEY_INVALID` from Gemini | Wrong key, or one of another Google product. Restart the server after they save the new one |
+| 429 from Gemini | The free limit of AI Studio. Wait a minute. If `start` failed before it gave a link, run it again: no interview was created. Later, use `watch` or **Retry**: the answers are safe |
+| `monthly_limit_reached` | InputLayer limits interviews by month. **Usage** shows it. In the supplier demo, the agent says it in its own words and gives no link |
 | `left to another process` | Another `watch` is resuming that interview. This is the protection working |
 | `address already in use` | Another program uses the port. Use `PORT` |
 

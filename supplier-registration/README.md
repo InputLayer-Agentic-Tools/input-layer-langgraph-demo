@@ -38,11 +38,31 @@ uv run python -m app.main watch
 
 A new process finds the answers, resumes the agent and prints how it went.
 
+```mermaid
+sequenceDiagram
+    participant S as start
+    participant D as SQLite
+    participant I as InputLayer
+    actor P as Supplier
+    participant W as watch
+    S->>I: Create the interview
+    I-->>S: Link
+    S->>D: State of the agent
+    Note over S: The process ends
+    P->>I: Answers
+    W->>I: Claim
+    I-->>W: Answers and the thread
+    D-->>W: State of the agent
+    Note over W: The agent goes on and registers the supplier
+    W->>I: Finish
+```
+
 ### Try to break it
 
 - **Give everything at once**: `start "Register Acme, tax ID 123, orders@acme.com"`. The agent
   does not ask.
-- **Answer nonsense.** The agent decides whether to ask again.
+- **Answer nonsense.** The model decides whether to ask again, and can accept it: the demo does
+  not check the format of a tax ID.
 - **Run `watch` in two terminals**, then answer. Only one of them resumes the agent.
 
 ## How it works
