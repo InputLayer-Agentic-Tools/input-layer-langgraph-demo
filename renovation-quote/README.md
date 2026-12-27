@@ -33,12 +33,13 @@ flowchart TD
     class details,technical,commercial,proposal human
 ```
 
-The rounded boxes are interviews. This is what a real run left in "What happened":
+The rounded boxes are interviews. This is what a real run left in "What happened", for a
+customer who bought a new kitchen and needs to install it. It stops at the second review:
 
-![Version 1, $1,143: Sarah and Michael approve. The final check sends it back, because nobody closes the opening that the plumber cuts. Version 2, $1,293: Sarah approves, Michael asks for changes. Version 3, $1,482.60: both approve, and the deposit of $741.30 is confirmed.](../images/three-versions.png)
+![The manager finds plumbing and electrical work, and says that the cabinets and the countertop are not done by us. Version 1, $1,820: Sarah asks for changes, Michael approves. The manager adds painting, and only the painter works. Version 2, $3,909.](../images/the-painter-joins.png)
 
-Two things made a new version. The manager saw that the plumber cuts an opening that nobody
-closes. Then Michael asked for other prices, and only the painter worked again.
+Nobody had planned the painting. Sarah asked for it in her review, so the manager added the
+painter. The other two kept their estimates, and both reviewers have to approve version 2.
 
 ## Run it
 
