@@ -40,6 +40,8 @@ If a key is empty, open `.env` in their editor (`open -t` on macOS, `xdg-open` o
 - `INPUTLAYER_API_KEY`: sign in at https://input-layer.com, then **Agents** → **Add agent**.
   The key is shown once.
 - `GEMINI_API_KEY`: https://aistudio.google.com/apikey
+- To use Claude instead of Gemini, they fill in `MODEL` and `ANTHROPIC_API_KEY`, as `.env.example`
+  shows. The test command above already installs what it needs.
 
 Wait for them to say that they saved the file, and check again.
 
@@ -49,15 +51,26 @@ Wait for them to say that they saved the file, and check again.
 (cd supplier-registration && uv run python -m app.main start "Register Acme as a supplier")
 ```
 
-Give them the link. Point out that the process ended: nothing runs during the wait. Then
-start this in the background, so that they do not have to come back and tell you:
+Keep that text as it is. Give them the link, and say that they now play the supplier, Acme: the
+agent asks for what is missing, usually the tax ID and an e-mail for purchase orders, and they can
+invent both. Point out that the process ended: nothing runs during the wait.
+
+The program prints the next command, but you run it, not them. Start it in the background, so
+that they do not have to come back and tell you:
 
 ```bash
 (cd supplier-registration && uv run python -m app.main watch)
 ```
 
-Read its output while it runs. If the agent asks again, it prints a new link and keeps waiting:
-give them that link. It ends when no interview of this database is waiting, also from older runs.
+Read its output while it runs. If you cannot follow a background command, ask them to tell you
+when they have answered, and only then run it.
+
+- **The agent asks again:** it prints a new link and keeps waiting. Give them that link.
+- **The supplier is registered:** it prints the final message of the agent. Pass it on, and say
+  that another process continued from where the first one stopped.
+- **The interview expired:** the agent says so and registers nothing. Offer a new run.
+
+It ends when no interview of this database is waiting, also from older runs.
 
 ## 3. Renovation quote
 
