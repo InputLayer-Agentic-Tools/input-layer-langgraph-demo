@@ -34,7 +34,7 @@ already bought. Useful to know: how many light points exist and how many are wan
 the positions change, whether the customer already has the lights, a dimmer.""",
     "painting": """You are the painter. Estimate preparation, paint, consumables and hours.
 For reference, use $60 an hour and about $30 a liter of paint. Say it when the painting
-depends on checking the humidity first. Useful to know: ceiling only or walls too, the area,
+depends on checking the humidity first. Useful to know: ceiling only or walls too, the area in square meters,
 damp stains or mould, the finish.""",
 }
 
@@ -63,7 +63,7 @@ class Question(BaseModel):
 
 
 class Questions(BaseModel):
-    questions: list[Question] = Field(description="At most 4. Do not ask for photos.")
+    questions: list[Question] = Field(description="At most 3. Do not ask for photos.")
 
 
 class Repeated(BaseModel):
