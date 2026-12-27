@@ -1,0 +1,470 @@
+:root {
+  --ink: #111111;
+  --soft: #5c5b55;
+  --line: #d9d8cf;
+  --paper: #f7f7f3;
+  --orange: #ff6b2c;
+  --orange-text: #b23a08;
+  --green: #17643a;
+  --display: "Space Grotesk", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.5 Inter, system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--display);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: 1.25rem;
+  margin: 0 0 0.75rem;
+}
+
+:focus-visible {
+  outline: 3px solid var(--orange);
+  outline-offset: 2px;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  padding: 1rem clamp(1rem, 4vw, 3rem);
+  font-family: var(--display);
+}
+
+nav {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+.button {
+  display: inline-block;
+  padding: 0.65rem 1.1rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--ink);
+  color: white;
+  font: 600 1rem/1.3 Inter, system-ui, sans-serif;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid #8c8b83;
+  border-radius: 6px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+
+nav select {
+  width: auto;
+}
+
+.note,
+.lead {
+  color: var(--soft);
+  max-width: 38rem;
+}
+
+/* The customer portal */
+
+#portal {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 6vh, 4rem) 1rem 4rem;
+}
+
+#portal h1 {
+  font-size: clamp(2.2rem, 7vw, 3.6rem);
+  margin: 0;
+}
+
+.lead {
+  font-size: 1.15rem;
+  margin: 0.75rem 0 2rem;
+}
+
+form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1rem;
+}
+
+label {
+  font-weight: 500;
+}
+
+label > * {
+  display: block;
+  margin-top: 0.3rem;
+  font-weight: 400;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+form button {
+  justify-self: start;
+  grid-column: 1 / -1;
+}
+
+.note {
+  font-size: 0.9rem;
+  margin: 0 0 0.75rem;
+}
+
+/* A request */
+
+#request {
+  display: grid;
+  grid-template-columns: minmax(0, 27rem) minmax(0, 1fr);
+  gap: 2rem clamp(1.5rem, 4vw, 4rem);
+  max-width: 82rem;
+  margin: 0 auto;
+  padding: 0 clamp(1rem, 4vw, 3rem) 4rem;
+}
+
+#now {
+  grid-column: 1 / -1;
+  min-height: 8.5rem;
+}
+
+#title {
+  margin: 1rem 0 0.25rem;
+  color: var(--soft);
+}
+
+#headline {
+  max-width: 24em;
+  margin: 0 0 1rem;
+  font-size: clamp(1.6rem, 3.6vw, 2.5rem);
+  overflow-wrap: anywhere;
+}
+
+#failure {
+  max-width: 45rem;
+  margin: 0 0 1rem;
+  overflow-wrap: anywhere;
+}
+
+#side {
+  display: grid;
+  align-content: start;
+  gap: 2.5rem;
+}
+
+ol,
+ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+/* The flow. A person is a gate: the line stops there until it opens. */
+
+#steps li {
+  position: relative;
+  padding-bottom: 1.5rem;
+}
+
+#steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  height: 1.5rem;
+  border-left: 2px solid var(--ink);
+}
+
+/* Work in parallel: one line splits into the lanes, and joins again after them. */
+
+.lanes {
+  --rail: 0rem;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--lanes), minmax(0, 1fr));
+  gap: 0.5rem;
+  padding-block: var(--rail);
+}
+
+.lanes:has(.box + .box) {
+  --rail: 0.75rem;
+}
+
+.lanes:has(.box + .box)::before,
+.lanes:has(.box + .box)::after {
+  content: "";
+  position: absolute;
+  inset-inline: calc(50% / var(--lanes));
+  border-top: 2px solid var(--ink);
+}
+
+.lanes::before {
+  top: 0;
+}
+
+.lanes::after {
+  bottom: 0;
+}
+
+.box:not(:only-child)::before,
+.box:not(:only-child)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  height: var(--rail);
+  border-left: 2px solid var(--ink);
+}
+
+.box::before {
+  bottom: 100%;
+}
+
+.box::after {
+  top: 100%;
+}
+
+.box {
+  position: relative;
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  line-height: 1.35;
+}
+
+.box .what {
+  font-size: 0.9rem;
+}
+
+.state {
+  color: var(--soft);
+  font-size: 0.85rem;
+}
+
+.box.human {
+  border: 2px solid var(--orange);
+  border-radius: 1.6rem;
+  padding-inline: 1.2rem;
+}
+
+.box.idle {
+  background: transparent;
+}
+
+.box.idle,
+.box.out {
+  color: var(--soft);
+}
+
+.box.out {
+  border-style: dashed;
+  background: transparent;
+}
+
+.box.done .state {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.box.running {
+  border-color: var(--ink);
+  box-shadow: inset 4px 0 var(--ink);
+}
+
+.box.waiting {
+  background: var(--orange);
+  color: var(--ink);
+}
+
+.box.waiting .state {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.box.failed {
+  border: 2px solid var(--orange-text);
+}
+
+/* The inbox */
+
+.mail {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: 0.9rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.face {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: white;
+  border: 1px solid var(--line);
+  font-family: var(--display);
+}
+
+.pending .face {
+  background: var(--orange);
+  border-color: var(--orange);
+}
+
+.mail .state {
+  float: right;
+}
+
+.pending .state {
+  color: var(--orange-text);
+  font-weight: 600;
+}
+
+.answered .state {
+  color: var(--green);
+}
+
+.not-sent {
+  color: var(--soft);
+}
+
+.mail p {
+  margin: 0.15rem 0 0.75rem;
+  max-width: 40rem;
+}
+
+.mail .subject {
+  margin-bottom: 0.3rem;
+}
+
+summary {
+  cursor: pointer;
+  width: fit-content;
+  text-decoration: underline;
+}
+
+dl {
+  margin: 0.75rem 0 0;
+}
+
+dt {
+  color: var(--soft);
+  font-size: 0.9rem;
+}
+
+dd {
+  margin: 0 0 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+/* The proposal */
+
+#proposal {
+  padding: clamp(1rem, 3vw, 2.25rem);
+  background: white;
+  border: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+#proposal h3 {
+  margin: 2rem 0 0.5rem;
+}
+
+#proposal table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+#proposal :is(th, td) {
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+#proposal :is(ul, ol) {
+  padding-left: 1.3rem;
+  list-style: revert;
+}
+
+#log li {
+  padding: 0.35rem 0;
+  color: var(--soft);
+}
+
+#log li:last-child {
+  color: var(--ink);
+}
+
+#offline {
+  position: fixed;
+  inset: auto 1rem 1rem;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  background: var(--ink);
+  color: white;
+}
+
+@media (max-width: 56rem) {
+  #request {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* On a phone, what the person has to do comes first. */
+  #side {
+    order: 1;
+  }
+
+  #flow {
+    order: 2;
+  }
+
+  .box {
+    padding: 0.5rem;
+  }
+
+  .box.human {
+    padding-inline: 0.9rem;
+  }
+}

@@ -54,5 +54,5 @@ async def _resume(resume: Callable[[int], Awaitable[Any]], interview_id: int) ->
     try:
         await resume(interview_id)
     except Exception:
-        # The interview can be claimed again: `python -m app.main watch` recovers it.
+        # The interview can be claimed again: the next check recovers it.
         logger.exception("Interview %s: the agent was not resumed", interview_id)

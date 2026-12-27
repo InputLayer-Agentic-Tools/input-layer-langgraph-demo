@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Renovation Company</title>
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap"
+    />
+    <link rel="stylesheet" href="/web/style.css" />
+  </head>
+  <body>
+    <header>
+      <strong>AI Renovation Company</strong>
+      <nav aria-label="Requests">
+        <select id="requests" aria-label="Open a request" hidden></select>
+        <a id="new" href="#" hidden>New request</a>
+      </nav>
+    </header>
+
+    <main id="portal" hidden>
+      <h1>What should we fix?</h1>
+      <p class="lead">
+        Four agents prepare your quote. You, a technical reviewer and a commercial
+        reviewer take the decisions.
+      </p>
+      <form id="form">
+        <label class="wide">
+          Your request
+          <textarea name="description" rows="6" maxlength="4000" required></textarea>
+        </label>
+        <label>Name <input name="name" maxlength="200" required autocomplete="off" /></label>
+        <label>
+          E-mail
+          <input name="email" type="email" maxlength="200" required autocomplete="off" />
+        </label>
+        <label>
+          Location <input name="location" maxlength="200" required autocomplete="off" />
+        </label>
+        <button>Ask for a quote</button>
+        <p class="wide note">
+          Each request creates four real interviews or more in your InputLayer workspace.
+          The e-mail stays on this computer: nothing is sent to it.
+        </p>
+      </form>
+    </main>
+
+    <main id="request" hidden>
+      <section id="now" aria-live="polite">
+        <p id="title"></p>
+        <h1 id="headline"></h1>
+        <p id="failure"></p>
+        <button id="retry" hidden>Retry</button>
+      </section>
+      <section id="flow" aria-labelledby="flow-title">
+        <h2 id="flow-title">Agents at work</h2>
+        <ol id="steps"></ol>
+      </section>
+      <div id="side">
+        <section aria-labelledby="inbox-title">
+          <h2 id="inbox-title">Inbox</h2>
+          <p class="note">In this demo you play the three people.</p>
+          <ul id="inbox"></ul>
+        </section>
+        <section id="proposal" aria-label="Proposal" hidden></section>
+        <section aria-labelledby="log-title">
+          <h2 id="log-title">What happened</h2>
+          <ol id="log"></ol>
+        </section>
+      </div>
+    </main>
+    <p id="offline" role="alert" hidden>The server does not answer. Is it still running?</p>
+    <script type="module" src="/web/app.js"></script>
+  </body>
+</html>

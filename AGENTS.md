@@ -1,6 +1,10 @@
 # For coding agents
 
-Each demo has its own README with the steps to run it.
+To run a demo for the user, follow [the skill](.claude/skills/run-demos/SKILL.md). Each demo
+also has its own README.
 
 The keys live in the `.env` of each demo. Do not open or print that file, and do not ask for
-a key in the chat. Each run creates a real interview: ask before you start one.
+a key in the chat. Each run creates real interviews: ask before you start one.
+
+Each demo runs alone, so `inputlayer.py` and `webhook.py` are copied. Change both, and run
+`./check_copies.sh`.

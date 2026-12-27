@@ -1,0 +1,440 @@
+import asyncio
+import io
+
+import pytest
+from fakes import LIGHTING_WITHOUT_SPOTS
+from PIL import Image
+
+from app import photos
+from app.agents import Change, Problem
+from app.interviews import ACCEPT, ADJUST, APPROVE, CHANGE, DECLINE, NOT_ACCEPT, REJECT
+
+JOHN = {
+    "name": "John Smith",
+    "email": "john@example.com",
+    "location": "Oslo",
+    "description": "A small leak under the sink. The paint of the ceiling is peeling.",
+}
+ALL = ("plumbing", "electrical", "painting")
+TECHNICAL = {"scope_ok": True, "hours_ok": True, "visit": False}
+COMMERCIAL = {"prices_ok": True, "duplicates": False, "terms_ok": True}
+
+
+class Quote:
+    """One request, and what each person answers. Each step can use a new process."""
+
+    def __init__(self, new_process, inputlayer):
+        self.new_process, self.inputlayer = new_process, inputlayer
+        self.id = ""
+
+    async def start(self) -> None:
+        async with self.new_process() as runner:
+            self.id = runner.start(JOHN)
+            await asyncio.gather(*runner._tasks)
+
+    async def check(self) -> None:
+        async with self.new_process() as runner:
+            await runner.check(self.id)
+
+    async def values(self) -> dict:
+        async with self.new_process() as runner:
+            return (await runner.state(self.id)).values
+
+    async def waiting_for(self) -> set[str]:
+        async with self.new_process() as runner:
+            state = await runner.state(self.id)
+            return {p.value["key"] for p in state.interrupts}
+
+    async def interview(self, key: str) -> int:
+        async with self.new_process() as runner:
+            state = await runner.state(self.id)
+            return next(
+                p.value["id"] for p in state.interrupts if p.value["key"] == key
+            )
+
+    async def answer(self, key: str, **answers) -> None:
+        self.inputlayer.answer(await self.interview(key), **answers)
+        await self.check()
+
+    async def details(self, wanted=ALL, proposed=ALL, **more) -> None:
+        answers = {"area_m2": 6, "home_type": "House"}
+        for service in proposed:
+            if len(proposed) > 1:
+                answers[f"include_{service}"] = service in wanted
+        for label, q in self.inputlayer.questions(
+            await self.interview("details")
+        ).items():
+            if q.get("required") and label.split("_")[0] in wanted:
+                answers[label] = {"YN": True, "NUM": 4, "ST": "text"}[q["type"]]
+        await self.answer("details", **answers | more)
+
+    async def approve(self, version: int = 1) -> None:
+        await self.answer(f"technical-v{version}", decision=APPROVE, **TECHNICAL)
+        await self.answer(f"commercial-v{version}", decision=APPROVE, **COMMERCIAL)
+
+
+@pytest.fixture
+def quote(new_process, inputlayer) -> Quote:
+    return Quote(new_process, inputlayer)
+
+
+async def test_everybody_approves_and_the_customer_pays(quote, inputlayer, agents):
+    await quote.start()
+    assert await quote.waiting_for() == {"details"}
+    await quote.details()
+    assert await quote.waiting_for() == {"technical-v1", "commercial-v1"}
+    await quote.approve()
+    assert await quote.waiting_for() == {"proposal-v1"}
+
+    values = await quote.values()
+    assert values["quote"] == {
+        "subtotals": {
+            "plumbing": "360.00",
+            "electrical": "800.00",
+            "painting": "660.00",
+        },
+        "total": "1820.00",
+        "deposit": "910.00",
+        "balance": "910.00",
+    }
+    await quote.answer("proposal-v1", decision=ACCEPT)
+
+    outcome = (await quote.values())["outcome"]
+    assert outcome["status"] == "contracted"
+    assert "$910" in outcome["reason"]
+    assert "demonstration" in outcome["reason"]
+    assert len(inputlayer.created) == 4
+    assert all(i["finished"] for i in inputlayer.interviews.values())
+    assert {c["client_reference"] for c in inputlayer.created} == {quote.id}
+    assert max(agents.calls.values()) == 1
+
+
+async def test_the_proposal_waits_for_both_reviewers_in_any_order(quote, inputlayer):
+    await quote.start()
+    await quote.details()
+    await quote.answer("commercial-v1", decision=APPROVE, **COMMERCIAL)
+    await quote.check()
+    assert await quote.waiting_for() == {"technical-v1"}
+    assert len(inputlayer.created) == 3
+    await quote.answer("technical-v1", decision=APPROVE, **TECHNICAL)
+    assert await quote.waiting_for() == {"proposal-v1"}
+
+
+async def test_two_answers_at_the_same_time(quote, new_process, inputlayer):
+    await quote.start()
+    await quote.details()
+    inputlayer.answer(
+        await quote.interview("technical-v1"), decision=APPROVE, **TECHNICAL
+    )
+    inputlayer.answer(
+        await quote.interview("commercial-v1"), decision=APPROVE, **COMMERCIAL
+    )
+    async with new_process() as runner:
+        await asyncio.gather(*(runner.check(quote.id) for _ in range(4)))
+    assert await quote.waiting_for() == {"proposal-v1"}
+    assert len(inputlayer.created) == 4
+
+
+async def test_the_customer_leaves_a_service_out(quote, agents):
+    await quote.start()
+    await quote.details(wanted=("plumbing", "electrical"))
+    await quote.approve()
+    values = await quote.values()
+    assert (values["quote"]["total"], values["quote"]["deposit"]) == (
+        "1160.00",
+        "580.00",
+    )
+    assert agents.calls["estimate painting"] == 0
+
+
+async def test_only_one_service(quote, agents, inputlayer):
+    agents.services = ["painting"]
+    await quote.start()
+    questions = inputlayer.questions(101)
+    assert "include_painting" not in questions
+    assert "show_if" not in questions["painting_1"]
+    await quote.details(wanted=("painting",), proposed=("painting",))
+    assert await quote.waiting_for() == {"technical-v1", "commercial-v1"}
+    assert agents.calls["estimate plumbing"] == 0
+    # There is only one service, so nobody has to say which one is affected.
+    comment = {"decision": ADJUST, "comment": "<p>Less paint</p>"}
+    await quote.answer("technical-v1", **TECHNICAL, **comment)
+    await quote.answer("commercial-v1", decision=APPROVE, **COMMERCIAL)
+    assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
+    assert agents.contexts[-1][1]["comments"] == ["Less paint"]
+
+
+@pytest.mark.parametrize("wanted", [(), None])
+async def test_nothing_to_do(quote, agents, inputlayer, wanted):
+    if wanted is None:
+        agents.services = []
+    await quote.start()
+    if wanted == ():
+        await quote.details(wanted=())
+    assert (await quote.values())["outcome"]["status"] == "closed"
+    assert not any(call.startswith("estimate") for call in agents.calls)
+
+
+async def test_a_photo_reaches_the_right_specialist(quote, agents, monkeypatch):
+    async def download(url: str) -> bytes:
+        if url.endswith("broken"):
+            return b"not a photo"
+        buffer = io.BytesIO()
+        Image.new("RGB", (4000, 3000)).save(buffer, "PNG")
+        return buffer.getvalue()
+
+    monkeypatch.setattr(photos, "_download", download)
+    await quote.start()
+    files = [
+        {"name": "a.png", "type": "image/png", "url": "https://files.example/good"},
+        {"name": "b.png", "type": "image/png", "url": "https://files.example/broken"},
+    ]
+    await quote.details(plumbing_photos=files)
+    received = {service: files for service, _, files in agents.contexts}
+    assert [path.name for path in received["plumbing"]] == ["plumbing_0.jpg"]
+    assert received["electrical"] == []
+    with Image.open(received["plumbing"][0]) as photo:
+        assert photo.size == (1600, 1200)
+    technical = quote.inputlayer.questions(await quote.interview("technical-v1"))
+    assert 'src="https://files.example/good"' in technical["photos"]["question"]
+
+
+async def test_the_spots_are_removed(quote, agents, inputlayer):
+    await quote.start()
+    await quote.details()
+    await quote.answer("technical-v1", decision=APPROVE, **TECHNICAL)
+    agents.estimates["electrical"] = LIGHTING_WITHOUT_SPOTS
+    await quote.answer(
+        "commercial-v1",
+        **COMMERCIAL | {"duplicates": True},
+        decision=ADJUST,
+        comment="<p>John bought the four spots.</p>",
+        services=["Lighting"],
+    )
+    # The approval of Sarah was for version 1.
+    assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
+    values = await quote.values()
+    assert (values["quote"]["total"], values["quote"]["deposit"]) == (
+        "1520.00",
+        "760.00",
+    )
+    assert agents.calls["estimate electrical"] == 2
+    assert agents.calls["estimate plumbing"] == agents.calls["estimate painting"] == 1
+    _, context, _ = agents.contexts[-1]
+    assert context["comments"] == ["John bought the four spots."]
+    assert context["previous_estimate"]["subtotal"] == "800.00"
+    request = inputlayer.questions(105)["request"]["question"]
+    assert "Michael: John bought the four spots." in request
+    await quote.approve(version=2)
+    assert await quote.waiting_for() == {"proposal-v2"}
+
+
+async def test_a_rejection_wins_over_a_change(quote, inputlayer):
+    await quote.start()
+    await quote.details()
+    why = {"comment": "<p>No</p>", "services": ["Painting"]}
+    await quote.answer("technical-v1", decision=ADJUST, **TECHNICAL, **why)
+    await quote.answer("commercial-v1", decision=REJECT, **COMMERCIAL, **why)
+    outcome = (await quote.values())["outcome"]
+    assert outcome == {"status": "closed", "reason": "Michael rejected it: No"}
+    assert len(inputlayer.created) == 3
+
+
+@pytest.mark.parametrize("times", [1, 3])
+async def test_services_that_do_not_fit_go_back_to_review(quote, agents, times):
+    problem = Problem(services=["painting"], problem="Nobody closes the old holes.")
+    agents.problems = [problem] * times
+    await quote.start()
+    await quote.details()
+    for version in range(1, times + 1):
+        await quote.approve(version)
+    if times == 1:
+        assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
+        assert agents.calls["estimate painting"] == 2
+        await quote.approve(2)
+        assert await quote.waiting_for() == {"proposal-v2"}
+    else:
+        outcome = (await quote.values())["outcome"]
+        assert outcome["status"] == "closed"
+        assert "old holes" in outcome["reason"]
+
+
+async def test_the_technical_answers_become_conditions(quote, inputlayer):
+    await quote.start()
+    await quote.details()
+    await quote.answer(
+        "technical-v1",
+        decision=APPROVE,
+        **TECHNICAL | {"visit": True, "dependency": "Paint after the leak is fixed."},
+    )
+    await quote.answer("commercial-v1", decision=APPROVE, **COMMERCIAL)
+    schedule = inputlayer.questions(104)["part_5"]["question"]
+    assert "after a visit" in schedule
+    assert "Paint after the leak is fixed." in schedule
+    assert "The ceiling has to be dry." in schedule
+
+
+@pytest.mark.parametrize(
+    ("change", "waiting", "total"),
+    [
+        (Change(affected=["electrical"], remove=[], add=[]), "2", "1520.00"),
+        (Change(affected=[], remove=["painting"], add=[]), "2", "1160.00"),
+        (Change(affected=[], remove=[], add=[]), "2", "1520.00"),
+        (Change(affected=[], remove=list(ALL), add=[]), None, None),
+    ],
+    ids=["one service", "removes a service", "unclear", "removes everything"],
+)
+async def test_the_customer_wants_a_change(quote, agents, change, waiting, total):
+    await quote.start()
+    await quote.details()
+    await quote.approve()
+    agents.changes = change
+    if not change.remove:
+        agents.estimates["electrical"] = LIGHTING_WITHOUT_SPOTS
+    await quote.answer(
+        "proposal-v1", decision=NOT_ACCEPT, next=CHANGE, change="<p>Please</p>"
+    )
+    if waiting is None:
+        assert (await quote.values())["outcome"]["status"] == "closed"
+        return
+    assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
+    assert (await quote.values())["quote"]["total"] == total
+
+
+async def test_the_customer_adds_a_service(quote, agents):
+    await quote.start()
+    await quote.details(wanted=("plumbing",))
+    await quote.approve()
+    agents.changes = Change(affected=[], remove=[], add=["painting"])
+    await quote.answer(
+        "proposal-v1", decision=NOT_ACCEPT, next=CHANGE, change="Paint it too"
+    )
+    assert (await quote.values())["quote"]["total"] == "1020.00"
+
+
+async def test_the_customer_declines(quote):
+    await quote.start()
+    await quote.details()
+    await quote.approve()
+    await quote.answer(
+        "proposal-v1", decision=NOT_ACCEPT, next=DECLINE, reason="Too late"
+    )
+    outcome = (await quote.values())["outcome"]
+    assert outcome == {"status": "closed", "reason": "The customer declined. Too late"}
+
+
+@pytest.mark.parametrize("key", ["details", "commercial-v1", "proposal-v1"])
+async def test_silence_is_never_an_approval(quote, key):
+    await quote.start()
+    if key != "details":
+        await quote.details()
+        await quote.answer("technical-v1", decision=APPROVE, **TECHNICAL)
+    if key == "proposal-v1":
+        await quote.answer("commercial-v1", decision=APPROVE, **COMMERCIAL)
+    await quote.answer(key, status="expired")
+    outcome = (await quote.values())["outcome"]
+    assert outcome["status"] == "closed"
+    assert "in time" in outcome["reason"]
+
+
+async def test_the_payment_of_inputlayer(quote, inputlayer, monkeypatch):
+    monkeypatch.setenv("SANDBOX_PAYMENT", "false")
+    await quote.start()
+    await quote.details()
+    await quote.approve()
+    assert inputlayer.created[3]["payment"] == {
+        "description": "Proposal no. 1042, deposit of 50%",
+        "currency": "USD",
+        "amount": 910.0,
+        "allow_pay_later": False,
+        "show_if": {"label": "decision", "value": ACCEPT},
+    }
+    assert "deposit" not in inputlayer.questions(104)
+    await quote.answer("proposal-v1", decision=ACCEPT)
+    outcome = (await quote.values())["outcome"]
+    assert outcome["reason"] == "Deposit of $910 confirmed (test payment)."
+
+
+async def test_never_shows_a_link_that_charges_real_money(
+    quote, inputlayer, new_process, monkeypatch
+):
+    monkeypatch.setenv("SANDBOX_PAYMENT", "false")
+    inputlayer.test_payment = False
+    await quote.start()
+    await quote.details()
+    async with new_process() as runner:
+        for key, answers in (("technical", TECHNICAL), ("commercial", COMMERCIAL)):
+            inputlayer.answer(
+                await quote.interview(f"{key}-v1"), decision=APPROVE, **answers
+            )
+        for _ in range(3):
+            await runner.check(quote.id)
+        assert "test payment" in runner.failures[quote.id][1]
+    assert "proposal-v1" not in (await quote.values())["interviews"]
+    assert len(inputlayer.created) == 4  # it stopped at the first failure
+
+
+async def test_goes_on_from_the_step_that_failed(
+    quote, agents, inputlayer, new_process
+):
+    agents.errors = [("estimate painting", RuntimeError("503"))]
+    await quote.start()
+    await quote.details()
+    assert inputlayer.interviews[101]["finished"]  # the answers are in the database
+    assert await quote.waiting_for() == set()
+    await quote.check()
+    assert await quote.waiting_for() == {"technical-v1", "commercial-v1"}
+    assert agents.calls["estimate painting"] == 2
+    assert agents.calls["estimate plumbing"] == 1
+    assert len(inputlayer.created) == 3
+
+
+async def test_a_refused_interview_does_not_repeat_the_other_one(quote, inputlayer):
+    limit = {"error": "monthly_limit_reached"}
+    await quote.start()
+    inputlayer.refusals = [limit]
+    await quote.details()
+    assert len(inputlayer.created) == 2  # one of the two reviews
+    await quote.check()
+    assert await quote.waiting_for() == {"technical-v1", "commercial-v1"}
+    assert len(inputlayer.created) == 3
+
+
+async def test_stops_after_a_refusal_until_somebody_retries(
+    new_process, inputlayer, agents
+):
+    inputlayer.refusals = [{"error": "monthly_limit_reached"}]
+    async with new_process() as runner:
+        request = runner.start(JOHN)
+        await asyncio.gather(*runner._tasks)
+        await runner.check(request)
+        assert inputlayer.calls == ["create"]
+        assert "monthly_limit_reached" in runner.failures[request][1]
+        runner.retry(request)
+        await asyncio.gather(*runner._tasks)
+        assert request not in runner.failures
+        assert inputlayer.calls == ["create", "create"]
+
+
+async def test_gives_up_after_three_failures(new_process, agents):
+    agents.errors = [("triage", RuntimeError("503"))] * 9
+    async with new_process() as runner:
+        request = runner.start(JOHN)
+        await asyncio.gather(*runner._tasks)
+        for _ in range(5):
+            await runner.check(request)
+        assert agents.calls["triage"] == 3
+
+
+async def test_the_webhook_resumes_the_right_request(new_process, inputlayer):
+    async with new_process() as runner:
+        requests = [runner.start(JOHN), runner.start(JOHN)]
+        await asyncio.gather(*runner._tasks)
+        assert list(runner.requests.values()) == [1042, 1043]
+        states = {r: await runner.state(r) for r in requests}
+        second = states[requests[1]].interrupts[0].value["id"]
+        inputlayer.answer(second, status="expired")
+        await runner.resume(second)
+        await runner.resume(999)
+        assert not (await runner.state(requests[0])).values.get("outcome")
+        assert (await runner.state(requests[1])).values["outcome"]["status"] == "closed"
