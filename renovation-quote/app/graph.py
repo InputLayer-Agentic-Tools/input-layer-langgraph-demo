@@ -17,11 +17,12 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, interrupt
 
 from app import calculator, interviews, photos
-from app.agents import Agents
+from app.agents import Agents, Change
 from app.inputlayer import InputLayerClient, InterviewRefused
 from app.interviews import ACCEPT, ADJUST, APPROVE, CHANGE, REJECT
 from app.state import REVIEWERS, SERVICES, SPECIALISTS, State
 
+MAX_QUESTIONS = 12  # of each specialist, only to stop a model that goes wrong
 MAX_RETURNS = 2  # of the final check, for each request
 ASK = {service: f"ask_{name}" for service, name in SPECIALISTS.items()}
 ESTIMATE = {service: f"estimate_{name}" for service, name in SPECIALISTS.items()}
@@ -39,23 +40,34 @@ def build_graph(
 ) -> CompiledStateGraph:
     async def triage(state: State) -> Command:
         found = await agents.triage(state["request"])
-        services = [s for s in SERVICES if s in found.services]
+        work = {
+            s: " ".join(p.work.strip() for p in found.parts if p.service == s)
+            for s in SERVICES
+            if any(p.service == s for p in found.parts)
+        }
+        services = list(work)
         if not services:
             return _close("The request does not need any of our services.")
+        log = [f"The manager found: {_names(services)}."]
+        log += [f"{SERVICES[s]}: {work[s]}" for s in services]
+        if found.outside:
+            log.append(f"Not done by us: {', '.join(found.outside)}.")
         return Command(
             goto=[ASK[s] for s in services],
             update={
                 "proposed": services,
+                "work": work,
+                "outside": found.outside,
                 "facts": {"area_m2": found.area_m2, "home_type": found.home_type},
-                "log": [f"The manager found: {_names(services)}."],
+                "log": log,
             },
         )
 
     def ask(service: str) -> Callable:
         async def node(state: State) -> dict[str, Any]:
-            asked = await agents.questions(service, state["request"])
+            asked = await agents.questions(service, state["request"], state["work"])
             questions = [q.model_dump() for q in asked.questions if q.question.strip()]
-            return {"questions": {service: questions[:4]}}
+            return {"questions": {service: questions[:MAX_QUESTIONS]}}
 
         return node
 
@@ -97,7 +109,8 @@ def build_graph(
 
     async def open_proposal(state: State, config: RunnableConfig) -> dict[str, Any]:
         key = _key("proposal", state)
-        if interviews.sandbox_payment():
+        wanted = interviews.sandbox_payment()
+        if wanted:
             try:
                 return await _open(key, interviews.proposal(state, charge=True), config)
             except InterviewRefused as refused:
@@ -105,8 +118,10 @@ def build_graph(
                     raise
             except RealPayment:
                 pass  # nobody gets that link
-        # This workspace has no test payments: a message takes the place of the screen.
-        return await _open(key, interviews.proposal(state), config)
+        # This workspace has no test payments: a message takes the place of the screen,
+        # and says how to get it.
+        opened = await _open(key, interviews.proposal(state, no_stripe=wanted), config)
+        return opened | ({"log": [interviews.NO_STRIPE]} if wanted else {})
 
     async def _open(
         key: str, interview: dict[str, Any], config: RunnableConfig
@@ -137,24 +152,46 @@ def build_graph(
         # Read again: the links of the photos expire, and this node can run much later.
         result = await inputlayer.get_interview(state["interviews"]["details"]["id"])
         read = interviews.read_details(result, state["proposed"])
-        if not read["scope"]:
-            return _close("The customer did not choose any service.")
+        scope, work = read["scope"], {**state.get("work", {})}
+        log = []
+        if read["comment"]:
+            log.append(f"The customer adds: {read['comment']}")
+            found = await agents.comment(
+                {
+                    "comment": read["comment"],
+                    "services_in_the_quote": scope,
+                    "work": work,
+                    "done_by_other_companies": state.get("outside", []),
+                    "request": state["request"]["description"],
+                }
+            )
+            # A clear no in the form is worth more than what a model reads in a comment.
+            out = {*scope, *read["declined"]}
+            added = {p.service: p.work for p in found.add if p.service not in out}
+            scope = [s for s in SERVICES if s in scope or s in added]
+            work |= added
+            log += [
+                f"The manager added {SERVICES[s].lower()}: {added[s]}" for s in added
+            ]
+        if not scope:
+            return _close("The customer did not choose any service.", log=log)
         folder = photo_folder / config["configurable"]["thread_id"]
         saved = {
             topic: await _save_photos(files, folder, topic)
             for topic, files in read["files"].items()
         }
         return Command(
-            goto=[ESTIMATE[s] for s in read["scope"]],
+            goto=[ESTIMATE[s] for s in scope],
             update={
-                "scope": read["scope"],
+                "scope": scope,
+                "work": work,
                 "answers": read["answers"],
                 "photos": saved,
                 "version": 1,
-                "todo": read["scope"],
+                "todo": scope,
                 "feedback": [],
                 "returns": 0,
-                "log": [f"The customer wants: {_names(read['scope'])}."],
+                "log": [*log, f"The quote has: {_names(scope)}."],
             },
         )
 
@@ -165,6 +202,8 @@ def build_graph(
                 "about_the_room": state["answers"]["general"],
                 "about_your_part": state["answers"].get(service, []),
             }
+            if work := state.get("work"):
+                context["work"] = work  # of everybody, so that nobody does it twice
             if previous := state.get("estimates", {}).get(service):
                 context["previous_estimate"] = previous
             if comments := [
@@ -202,8 +241,7 @@ def build_graph(
             if result["status"] == "expired":
                 return _close(f"{REVIEWERS[kind]} did not answer in time.")
         read = {
-            kind: interviews.read_review(result, state["scope"])
-            for kind, result in reviews.items()
+            kind: interviews.read_review(result) for kind, result in reviews.items()
         }
         log = [
             " ".join(
@@ -230,31 +268,55 @@ def build_graph(
             raise ValueError("A review came without a decision")
         return Command(goto="consolidate", update={"log": log})
 
+    async def _read_change(state: State, feedback: dict[str, Any]) -> Change:
+        """The manager reads the comment: the form cannot know what is missing."""
+        return await agents.change(
+            {
+                "from": feedback["from"],
+                "comment": feedback["comment"],
+                "marked_services": feedback["services"],
+                "services_in_the_quote": state["scope"],
+                "work": state.get("work", {}),
+                "done_by_other_companies": state.get("outside", []),
+                "request": state["request"]["description"],
+            }
+        )
+
     async def revise(state: State) -> Command:
         """Only the affected specialists work again. Both reviewers see the new version."""
         scope, feedback = state["scope"], state["feedback"]
-        todo = {s for f in feedback for s in f["services"]}
-        if feedback[0]["from"] == "Customer":
-            comment = feedback[0]["comment"]
-            change = await agents.change(comment, scope, state["request"])
+        work, log = {**state.get("work", {})}, []
+        # The final check is of the manager, who already said who has to work.
+        if feedback[0]["from"] != "Final check":
+            changes = await asyncio.gather(*(_read_change(state, f) for f in feedback))
+            added = {p.service: p.work for c in changes for p in c.add}
+            removed = {s for c in changes for s in c.remove}
+            if feedback[0]["from"] != "Customer":
+                removed = set()  # only the customer gives up a service
             scope = [
-                s
-                for s in SERVICES
-                if (s in scope and s not in change.remove) or s in change.add
+                s for s in SERVICES if (s in scope and s not in removed) or s in added
             ]
             if not scope:
-                return _close(f"The customer gave up all the services: {comment}")
-            todo = {*change.affected, *change.add} & {*scope}
-            if not todo and scope == state["scope"]:
-                todo = set(scope)  # nobody knows what it affects: check everything
-            feedback = [feedback[0] | {"services": sorted(todo)}]
-        todo = [s for s in scope if s in todo]
+                reason = feedback[0]["comment"]
+                return _close(f"The customer gave up all the services: {reason}")
+            new = [s for s in scope if s not in state["scope"]]
+            work |= {s: added[s] for s in new}
+            log = [f"The manager added {SERVICES[s].lower()}: {work[s]}" for s in new]
+            feedback = [
+                f | {"services": _affected(f, change, scope, state["scope"])}
+                for f, change in zip(feedback, changes, strict=True)
+            ]
+        todo = [s for s in scope if any(s in f["services"] for f in feedback)]
+        if todo:
+            log.append(f"Back to work: {_names(todo)}.")
         return Command(
             goto=[ESTIMATE[s] for s in todo] or "calculate",
             update={
                 "scope": scope,
+                "work": work,
                 "todo": todo,
                 "feedback": feedback,
+                "log": log,
                 "version": state["version"] + 1,
                 "plan": {},  # the old proposal is not valid anymore
             },
@@ -264,7 +326,7 @@ def build_graph(
         """Last look before the customer sees it: do the approved parts fit together?"""
         if calculator.quote(state["estimates"], state["scope"]) != state["quote"]:
             raise ValueError("The estimates are not the ones that were approved")
-        check = await agents.final_check(_in_scope(state))
+        check = await agents.final_check(_in_scope(state), state.get("outside", []))
         feedback = [
             {
                 "from": "Final check",
@@ -287,9 +349,7 @@ def build_graph(
                     "log": [f"Final check, back to review: {reasons}"],
                 },
             )
-        technical = interviews.read_review(
-            state["results"][_key("technical", state)], state["scope"]
-        )
+        technical = interviews.read_review(state["results"][_key("technical", state)])
         conditions = [*check.conditions]
         if technical["visit"]:
             conditions.append("The work starts after a visit to confirm the estimate.")
@@ -386,6 +446,19 @@ def build_graph(
 def _key(kind: str, state: State) -> str:
     """An answer is only valid for the version that the person saw."""
     return kind if kind == "details" else f"{kind}-v{state['version']}"
+
+
+def _affected(
+    feedback: dict[str, Any], change: Change, scope: list[str], old_scope: list[str]
+) -> list[str]:
+    """Who has to work because of one comment."""
+    named = {*change.affected, *(p.service for p in change.add)}
+    if found := [s for s in scope if s in named]:
+        return found
+    if marked := [s for s in scope if s in feedback["services"]]:
+        return marked
+    # Nobody knows what it affects: check everything, unless a service just went out.
+    return scope if scope == old_scope else []
 
 
 def _close(reason: str, log: list[str] | None = None) -> Command:

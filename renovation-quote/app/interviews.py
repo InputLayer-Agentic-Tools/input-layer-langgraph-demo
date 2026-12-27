@@ -22,6 +22,13 @@ ACCEPT, NOT_ACCEPT = "I accept the proposal and pay the deposit", "I do not acce
 CHANGE, DECLINE = "I want to change something first", "I decline the proposal"
 
 
+NO_STRIPE = (
+    "In this DEMO, the embedded payment screen will appear here as soon as you connect a "
+    "Stripe account in test mode, with Stripe Connect, to your InputLayer workspace. "
+    "Nothing will be charged, because it runs in sandbox mode."
+)
+
+
 def details(state: State) -> dict[str, Any]:
     """First interview: the customer chooses the services and gives the details."""
     services, facts = state["proposed"], state["facts"]
@@ -30,10 +37,10 @@ def details(state: State) -> dict[str, Any]:
         "label": "area_m2",
         "question": "What is the approximate size of the room, in square meters?",
         "required": True,
-        "limInf": 1,
-        "limSup": 1000,
+        "limInf": 5,
+        "limSup": 100,
     }
-    if 1 <= facts["area_m2"] <= 1000:
+    if 5 <= facts["area_m2"] <= 100:
         size["initial_value"] = facts["area_m2"]
     home = _choice(
         "home_type", "Is it a house or an apartment?", ["House", "Apartment"]
@@ -41,6 +48,7 @@ def details(state: State) -> dict[str, Any]:
     if facts["home_type"] in home["options"]:
         home["initial_value"] = facts["home_type"]
     general = [
+        *_understood(state),
         size,
         home,
         {
@@ -50,7 +58,6 @@ def details(state: State) -> dict[str, Any]:
             "required": False,
             "limInf": date.today().isoformat(),
         },
-        _photos("general_photos", "Can you send photos of the room?"),
     ]
     blocks = [{"name": "Your room", "questions": general}]
     for service in services:
@@ -75,6 +82,23 @@ def details(state: State) -> dict[str, Any]:
                 "questions": questions,
             }
         )
+    last = [
+        _photos(
+            "general_photos",
+            "Would you like to attach photos of the room, or other images, such as a "
+            "drawing of the project?",
+        ),
+        _long(
+            "general_comment",
+            "Is there anything else that you want to tell us?",
+            required=False,
+        )
+        | {
+            "description": "Write freely: a wish, a doubt, a limit, or something that we "
+            "did not ask. The manager reads it."
+        },
+    ]
+    blocks.append({"name": "Anything else?", "questions": last})
     return {
         "to": "customer",
         "subject": "Details of your renovation",
@@ -128,10 +152,13 @@ def commercial(state: State) -> dict[str, Any]:
     return _review(state, "commercial", [total], checks, wrong)
 
 
-def proposal(state: State, charge: bool = False) -> dict[str, Any]:
+def proposal(
+    state: State, charge: bool = False, no_stripe: bool = False
+) -> dict[str, Any]:
     """Fourth interview: the customer reads, decides and pays in the same place.
 
-    With `charge`, the last step is the payment screen of InputLayer, in test mode.
+    With `charge`, the last step is the payment screen of InputLayer, in test mode. With
+    `no_stripe`, a notice says how to make that screen appear.
     """
     deposit = usd(state["quote"]["deposit"])
     accepts = {"label": "decision", "value": ACCEPT}
@@ -147,7 +174,8 @@ def proposal(state: State, charge: bool = False) -> dict[str, Any]:
         else "This is a demonstration: no money is charged and no card is needed. "
         "Finishing this interview confirms the deposit."
     )
-    note = _message("deposit", f"<p><b>Deposit: {deposit}</b></p><p>{text}</p>")
+    notice = f"<p>{NO_STRIPE}</p>" if no_stripe else ""
+    note = _message("deposit", f"<p><b>Deposit: {deposit}</b></p><p>{text}</p>{notice}")
     decision.append(note | {"show_if": accepts})
     decision += [
         _choice("next", "What do you prefer?", [CHANGE, DECLINE])
@@ -198,6 +226,7 @@ def read_details(result: dict[str, Any], proposed: list[str]) -> dict[str, Any]:
     ]
     by_topic: dict[str, list[dict]] = {topic: [] for topic in ("general", *scope)}
     files: dict[str, list[dict]] = {}
+    comment = ""
     for label, answer in answers.items():
         if label.startswith("include_"):
             continue
@@ -205,29 +234,42 @@ def read_details(result: dict[str, Any], proposed: list[str]) -> dict[str, Any]:
         topic = prefix if prefix in SERVICES else "general"
         if topic not in by_topic:
             continue
+        written = answer["type"] == "LT"
+        said = plain(answer["text"] or "") if written else answer["text"]
+        if label == "general_comment":
+            comment = said
         if answer["type"] == "FILE":
             files[topic] = answer["answer"]
-        else:
+        elif said or not written:
             by_topic[topic].append(
                 {
                     "question": answer["question"],
                     # A number alone lets a model choose the unit.
-                    "answer": f"{answer['text']} m²"
-                    if label == "area_m2"
-                    else answer["text"],
+                    "answer": f"{answer['text']} m²" if label == "area_m2" else said,
                 }
             )
-    return {"scope": scope, "answers": by_topic, "files": files}
+    declined = [s for s in proposed if s not in scope]
+    return {
+        "scope": scope,
+        "declined": declined,
+        "answers": by_topic,
+        "files": files,
+        "comment": comment,
+    }
 
 
-def read_review(result: dict[str, Any], scope: list[str]) -> dict[str, Any]:
+def read_review(result: dict[str, Any]) -> dict[str, Any]:
     answers = _values(result)
     return {
         "decision": _first(answers.get("decision")),
         "comment": plain(answers.get("comment", "")),
         # With only one service, there is nothing to choose.
-        "services": [SERVICE_KEYS[name] for name in answers.get("services", [])]
-        or scope,
+        # Only a hint for the manager. An older interview can have a name that changed.
+        "services": [
+            SERVICE_KEYS[name]
+            for name in answers.get("services", [])
+            if name in SERVICE_KEYS
+        ],
         "visit": answers.get("visit") is True,
         "dependency": plain(answers.get("dependency_how", "")),
         "notes": [plain(a) for label, a in answers.items() if label.endswith("_why")],
@@ -246,6 +288,22 @@ def plain(text: str) -> str:
     """A long text comes as HTML from the editor of the interview."""
     without_tags = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()
+
+
+def _understood(state: State) -> list[dict[str, Any]]:
+    """How the manager divided the project, before the customer chooses."""
+    work = state.get("work", {})
+    if not work:
+        return []
+    lines = "".join(
+        f"<li><b>{SERVICES[s]}:</b> {html.escape(work[s])}</li>"
+        for s in state["proposed"]
+    )
+    content = f"<p><b>What we can do</b></p><ul>{lines}</ul>"
+    if outside := state.get("outside"):
+        others = html.escape(", ".join(outside))
+        content += f"<p><b>You need another company for:</b> {others}</p>"
+    return [_message("understood", content)]
 
 
 def _review(
@@ -272,12 +330,14 @@ def _review(
         messages.append(
             _message("notes", f"<p><b>Please check</b></p><ul>{notes}</ul>")
         )
-    comments = [_long("comment", "What is wrong, and what should change?")]
-    if len(state["scope"]) > 1:
-        services = _choice(
-            "services", "Which services?", [SERVICES[s] for s in state["scope"]]
-        )
-        comments.append(services | {"allowMultipleItems": True})
+    # All of them, because what is wrong can be that one is missing.
+    services = _choice("services", "Which services?", list(SERVICES.values())) | {
+        "required": False,
+        "allowMultipleItems": True,
+        "description": "Optional: the manager reads your comment and decides who has to "
+        "work. You can also choose a service that is missing in the quote.",
+    }
+    comments = [_long("comment", "What is wrong, and what should change?"), services]
     show = {"show_if": {"label": "decision", "value": [ADJUST, REJECT]}}
     approves = {"label": "decision", "value": APPROVE}
     # Approving what they said is wrong can be right, but not by accident.

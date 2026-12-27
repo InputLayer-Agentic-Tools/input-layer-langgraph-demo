@@ -8,9 +8,10 @@ SPECIALISTS = {
     "electrical": "electrician",
     "painting": "painter",
 }
+# Short names: they are in titles, questions and tables. The work itself is in `work`.
 SERVICES = {
-    "plumbing": "Leak repair",
-    "electrical": "Lighting",
+    "plumbing": "Plumbing",
+    "electrical": "Electrical work",
     "painting": "Painting",
 }
 REVIEWERS = {"technical": "Sarah", "commercial": "Michael"}
@@ -25,6 +26,8 @@ class State(TypedDict, total=False):
     request: dict[str, str]  # name, email, location, description
     facts: dict[str, Any]  # what the request already says about the room
     proposed: list[str]  # services found in the request
+    work: dict[str, str]  # what the manager expects from each service
+    outside: list[str]  # what the project needs and this company does not do
     questions: Annotated[dict[str, list[dict]], merge]  # by service
     # By key: details, technical-v1, commercial-v1, proposal-v1, technical-v2...
     interviews: Annotated[dict[str, dict], merge]

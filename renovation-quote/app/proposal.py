@@ -37,7 +37,8 @@ def parts(state: State) -> list[str]:
         f"Estimated time: **{plan['working_days']} working "
         f"{'day' if plan['working_days'] == 1 else 'days'}**.\n\n"
         + "\n".join(f"{i}. {text(s)}" for i, s in enumerate(plan["sequence"], 1))
-        + _list("Conditions", plan["conditions"]),
+        + _list("Conditions", plan["conditions"])
+        + _list("Done by other companies", state.get("outside", [])),
         total_part(state["scope"], state["quote"]),
     ]
 

@@ -6,7 +6,7 @@ from fakes import LIGHTING_WITHOUT_SPOTS
 from PIL import Image
 
 from app import photos
-from app.agents import Change, Problem, Question, Questions
+from app.agents import Change, Extra, Part, Problem, Question, Questions
 from app.inputlayer import RateLimited
 from app.interviews import ACCEPT, ADJUST, APPROVE, CHANGE, DECLINE, NOT_ACCEPT, REJECT
 from app.view import view
@@ -19,6 +19,7 @@ JOHN = {
 }
 ALL = ("plumbing", "electrical", "painting")
 TECHNICAL = {"scope_ok": True, "hours_ok": True, "visit": False, "dependency": False}
+PAINT = Part(service="painting", work="Paint the walls.")
 COMMERCIAL = {"prices_ok": True, "duplicates": False, "terms_ok": True}
 
 
@@ -166,6 +167,20 @@ async def test_only_one_service(quote, agents, inputlayer):
     assert agents.contexts[-1][1]["comments"] == ["Less paint"]
 
 
+async def test_the_plan_of_the_manager_reaches_everybody(quote, agents, inputlayer):
+    agents.outside = ["Kitchen <cabinets>"]
+    await quote.start()
+    understood = inputlayer.questions(101)["understood"]["question"]
+    assert "Do the plumbing &lt;well&gt;." in understood
+    assert "Kitchen &lt;cabinets&gt;" in understood
+    await quote.details()
+    _, context, _ = agents.contexts[0]
+    assert context["work"]["painting"] == "Do the painting <well>."
+    await quote.approve()
+    proposal = inputlayer.questions(await quote.interview("proposal-v1"))
+    assert any("Kitchen &lt;cabinets" in q["question"] for q in proposal.values())
+
+
 @pytest.mark.parametrize("wanted", [(), None])
 async def test_nothing_to_do(quote, agents, inputlayer, wanted):
     if wanted is None:
@@ -211,7 +226,7 @@ async def test_the_spots_are_removed(quote, agents, inputlayer):
         **COMMERCIAL | {"duplicates": True},
         decision=ADJUST,
         comment="<p>John bought the four spots.</p>",
-        services=["Lighting"],
+        services=["Electrical work"],
     )
     # The approval of Sarah was for version 1.
     assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
@@ -229,6 +244,80 @@ async def test_the_spots_are_removed(quote, agents, inputlayer):
     assert "Michael: John bought the four spots." in request
     await quote.approve(version=2)
     assert await quote.waiting_for() == {"proposal-v2"}
+
+
+async def test_the_free_comment_reaches_everybody(quote, agents, inputlayer):
+    agents.services = ["plumbing", "electrical"]
+    agents.extra = Extra(add=[PAINT])
+    await quote.start()
+    last = inputlayer.created[0]["blocks"][-1]["questions"]
+    assert [q["label"] for q in last] == ["general_photos", "general_comment"]
+    assert not any(q["required"] for q in last)
+    two = ("plumbing", "electrical")
+    await quote.details(two, two, general_comment="<p>Paint it &amp; keep the door</p>")
+    assert agents.comments[0]["comment"] == "Paint it & keep the door"
+    assert {service for service, _, _ in agents.contexts} == set(ALL)
+    for _, context, _ in agents.contexts:
+        assert context["about_the_room"][-1]["answer"] == "Paint it & keep the door"
+        assert context["work"]["painting"] == "Paint the walls."
+    assert await quote.waiting_for() == {"technical-v1", "commercial-v1"}
+
+
+async def test_a_comment_does_not_bring_back_what_the_customer_declined(quote, agents):
+    agents.extra = Extra(add=[PAINT])
+    await quote.start()
+    await quote.details(wanted=("plumbing",), general_comment="<p>Thanks</p>")
+    assert (await quote.values())["scope"] == ["plumbing"]
+
+
+async def test_without_a_comment_the_manager_is_not_asked(quote, agents):
+    await quote.start()
+    await quote.details(general_comment="<p> </p>")
+    assert agents.calls["comment"] == 0
+
+
+async def test_a_reviewer_asks_for_a_service_that_is_missing(quote, agents, inputlayer):
+    agents.services = ["plumbing", "electrical"]
+    await quote.start()
+    await quote.details(("plumbing", "electrical"), ("plumbing", "electrical"))
+    options = inputlayer.questions(102)["services"]["options"]
+    assert "Painting" in options
+    # A reviewer cannot take out what the customer wants.
+    agents.changes = Change(affected=[], remove=["plumbing"], add=[PAINT])
+    await quote.answer(
+        "technical-v1",
+        **TECHNICAL | {"scope_ok": False},
+        decision=ADJUST,
+        comment="<p>It needs fresh paint.</p>",
+        services=["Plumbing", "Electrical work"],
+    )
+    await quote.answer("commercial-v1", decision=APPROVE, **COMMERCIAL)
+    assert agents.comments[0]["comment"] == "It needs fresh paint."
+    assert agents.comments[0]["marked_services"] == ["plumbing", "electrical"]
+    assert agents.calls["estimate painting"] == 1
+    assert agents.calls["estimate plumbing"] == 1
+    assert agents.calls["estimate electrical"] == 1
+    _, context, _ = agents.contexts[-1]
+    assert context["comments"] == ["It needs fresh paint."]
+    assert context["work"]["painting"] == "Paint the walls."
+    values = await quote.values()
+    assert values["scope"] == list(ALL)
+    assert values["quote"]["total"] == "1820.00"
+    assert "The manager added painting: Paint the walls." in values["log"]
+    assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
+
+
+async def test_two_comments_go_to_different_specialists(quote, agents):
+    await quote.start()
+    await quote.details()
+    for key, checks, name in (
+        ("technical-v1", TECHNICAL, "Plumbing"),
+        ("commercial-v1", COMMERCIAL, "Painting"),
+    ):
+        why = {"comment": f"About {name}", "services": [name]}
+        await quote.answer(key, decision=ADJUST, **checks, **why)
+    comments = {s: c.get("comments") for s, c, _ in agents.contexts[3:]}
+    assert comments == {"plumbing": ["About Plumbing"], "painting": ["About Painting"]}
 
 
 async def test_a_rejection_wins_over_a_change(quote, inputlayer):
@@ -343,7 +432,7 @@ async def test_an_old_proposal_is_never_shown_for_a_new_version(quote, agents):
     await quote.start()
     await quote.details(wanted=("plumbing",))
     await quote.approve()
-    agents.changes = Change(affected=[], remove=[], add=["painting"])
+    agents.changes = Change(affected=[], remove=[], add=[PAINT])
     agents.errors = [("estimate painting", RuntimeError("503"))]
     await quote.answer(
         "proposal-v1", decision=NOT_ACCEPT, next=CHANGE, change="Paint it too"
@@ -375,7 +464,7 @@ async def test_a_problem_without_a_service_still_goes_back(quote, agents):
 
 
 async def test_an_empty_question_of_a_model_is_left_out(quote, agents, monkeypatch):
-    async def questions(service: str, request: dict) -> Questions:
+    async def questions(service: str, request: dict, work: dict) -> Questions:
         empty = Question(question=" ", type="ST", options=[], known_answer="")
         return Questions(questions=[empty])
 
@@ -388,7 +477,7 @@ async def test_the_customer_adds_a_service(quote, agents):
     await quote.start()
     await quote.details(wanted=("plumbing",))
     await quote.approve()
-    agents.changes = Change(affected=[], remove=[], add=["painting"])
+    agents.changes = Change(affected=[], remove=[], add=[PAINT])
     await quote.answer(
         "proposal-v1", decision=NOT_ACCEPT, next=CHANGE, change="Paint it too"
     )
@@ -453,7 +542,13 @@ async def test_a_message_takes_the_place_of_the_payment_screen(
     assert "payment" not in inputlayer.created[-1]
     shown = await quote.interview("proposal-v1")
     assert shown == 100 + len(inputlayer.created)
-    assert "no card is needed" in inputlayer.questions(shown)["deposit"]["question"]
+    deposit = inputlayer.questions(shown)["deposit"]["question"]
+    assert "no card is needed" in deposit
+    # Who switched it off does not have to hear about Stripe.
+    notice = "as soon as you connect a Stripe account"
+    assert (notice in deposit) == (case != "switched off")
+    log = " ".join((await quote.values())["log"])
+    assert (notice in log) == (case != "switched off")
     await quote.answer("proposal-v1", decision=ACCEPT)
     outcome = (await quote.values())["outcome"]
     assert outcome["reason"] == "Deposit of $910 confirmed (demonstration payment)."

@@ -109,6 +109,11 @@ def test_only_an_explicit_false_leaves_the_payment_out(monkeypatch, value):
         assert interviews.sandbox_payment()
 
 
+def test_a_service_that_changed_its_name_is_not_an_error():
+    result = {"answers": [{"label": "services", "answer": ["Lighting"]}]}
+    assert interviews.read_review(result)["services"] == []
+
+
 class StructuredModel(BaseChatModel):
     replies: list
     requests: list = Field(default_factory=list)

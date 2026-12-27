@@ -86,7 +86,7 @@ gives each link. Suggest this path, which shows the most and creates six intervi
 1. As John, choose the three services. A photo is welcome: wait until it is uploaded before you
    go on, or it is lost.
 2. As Sarah, approve. The page says that the proposal is blocked until Michael answers.
-3. As Michael, ask for changes in **Lighting**: "John already bought the LED spots. Take them
+3. As Michael, ask for changes in **Electrical work**: "John already bought the LED spots. Take them
    out and keep the labor". Only the electrician works again, and both get version 2.
 4. As Sarah and Michael, approve version 2.
 5. As John, accept. If the payment screen appears, it is in test mode: the card is

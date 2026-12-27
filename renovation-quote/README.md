@@ -20,7 +20,7 @@ flowchart TD
     calculate --> commercial([Michael: commercial review])
     technical --> evaluate{Both answered}
     commercial --> evaluate
-    evaluate -->|changes| revise[Only the affected specialists]
+    evaluate -->|changes| revise[Manager: who has to work?]
     revise --> estimate
     evaluate -->|two approvals| consolidate[Manager: does it fit together?]
     consolidate -->|no| revise
@@ -83,6 +83,16 @@ opens in a new tab, and the page follows the agents.
 | An old approval | The key of each interview has the version: `technical-v2` |
 | A step that fails | LangGraph goes on from the last step that worked. After 3 failures, or at once when InputLayer refuses the call, the page shows why, with **Retry** |
 
+**The customer writes freely.** "I want a new kitchen" is enough. The manager decides which of the
+three specialists the project needs, what each one does, and what another company has to do.
+Each specialist then writes the questions for that case. Only the size of the room, the type of
+home, the start date, photos and a free comment are always asked. The manager reads the comment,
+and can add a specialist because of it.
+
+**The manager reads each request for a change.** It goes only to the specialists that it affects,
+and the manager can add one that is missing, such as the painter when Sarah says that the new
+kitchen needs paint.
+
 **The model proposes, and code does the math.** The specialists return items, quantities,
 prices and hours. [`calculator.py`](app/calculator.py) adds them. Prices are illustrative.
 
@@ -135,6 +145,10 @@ If your workspace has no test payments, or with `false`, a message with the amou
 place of that screen, and finishing the interview confirms the deposit. In a workspace that
 charges real money, the demo discards the first proposal interview and creates another one
 without the payment.
+
+To get the screen, connect a Stripe account in test mode, with Stripe Connect, to your
+InputLayer workspace. Until then, the interview and "What happened" say so. It counts for the
+proposals that are created after that.
 
 **It never charges real money**: it only shows the link of a payment that InputLayer says is a
 test.

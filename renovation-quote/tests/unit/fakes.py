@@ -10,8 +10,10 @@ import httpx
 from app.agents import (
     Change,
     Estimate,
+    Extra,
     FinalCheck,
     Overlaps,
+    Part,
     Problem,
     Question,
     Questions,
@@ -60,6 +62,9 @@ class FakeAgents:
             "electrical": LIGHTING,
             "painting": PAINTING,
         }
+        self.outside: list[str] = []
+        self.comments: list[dict] = []
+        self.extra = Extra(add=[])
         self.changes = Change(affected=[], remove=[], add=[])
         self.problems: list[Problem] = []  # one for each final check, then none
         self.errors: list[tuple[str, Exception]] = []  # the next call that fails
@@ -75,9 +80,10 @@ class FakeAgents:
 
     async def triage(self, request: dict) -> Triage:
         self._called("triage")
-        return Triage(services=self.services, area_m2=6, home_type="unknown")
+        parts = [Part(service=s, work=f"Do the {s} <well>.") for s in self.services]
+        return Triage(parts=parts, outside=self.outside, area_m2=6, home_type="unknown")
 
-    async def questions(self, service: str, request: dict) -> Questions:
+    async def questions(self, service: str, request: dict, work: dict) -> Questions:
         self._called(f"ask {service}")
         asked = {"question": "Is it < 5 years old?", "options": []}
         return Questions(
@@ -103,11 +109,17 @@ class FakeAgents:
         self._called("overlaps")
         return Overlaps(notes=["Painting <after> the leak is fixed."])
 
-    async def change(self, comment: str, scope: list, request: dict) -> Change:
+    async def comment(self, context: dict) -> Extra:
+        self._called("comment")
+        self.comments.append(context)
+        return self.extra
+
+    async def change(self, context: dict) -> Change:
         self._called("change")
+        self.comments.append(context)
         return self.changes
 
-    async def final_check(self, estimates: dict) -> FinalCheck:
+    async def final_check(self, estimates: dict, outside: list) -> FinalCheck:
         self._called("final check")
         return FinalCheck(
             problems=[self.problems.pop(0)] if self.problems else [],
