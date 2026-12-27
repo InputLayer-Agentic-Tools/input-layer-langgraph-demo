@@ -15,7 +15,13 @@ flowchart LR
 
 ## Run it
 
+You need [uv](https://docs.astral.sh/uv/) and two keys: of an InputLayer agent
+([sign in](https://input-layer.com), then **Agents** → **Add agent**; the key is shown only
+once) and of [Google AI Studio](https://aistudio.google.com/apikey).
+
 ```bash
+git clone https://github.com/InputLayer-Agentic-Tools/input-layer-langgraph-demo
+cd input-layer-langgraph-demo/supplier-registration
 cp .env.example .env   # fill in the two keys
 ```
 
@@ -23,7 +29,8 @@ cp .env.example .env   # fill in the two keys
 uv run python -m app.main start "Register Acme as a supplier"
 ```
 
-The agent prints a link and **the process ends**. Open the link and answer. Then:
+The agent prints a link and **the process ends**. In real life you would send this link to
+the supplier: InputLayer does not send messages. Open it and answer. Then:
 
 ```bash
 uv run python -m app.main watch
@@ -66,14 +73,17 @@ line, when it resumes. If that node created the interview, the person would get 
 ## With a webhook
 
 With a public https address, InputLayer calls you and nothing has to ask for news. Register
-`https://<your address>/inputlayer-webhook` in your agent, put the secret in `.env`, and run:
+`https://<your address>/inputlayer-webhook` in your agent, put the secret in `.env` (it is shown only once), and run:
 
 ```bash
 uv run --extra webhook python -m app.main serve
 ```
 
-Keep `watch` as a safety net: InputLayer tries a webhook 8 times, over a little more than an
-hour. If the action after the interview must never repeat, such as a payment, also use the id
+The webhook is answered before the agent runs, so InputLayer does not repeat it if the agent
+fails. Run `watch` from time to time, for example from a scheduler: it recovers what was
+missed, and ends when nothing is waiting.
+
+If the action after the interview must never repeat, such as a payment, also use the id
 of the interview as its idempotency key: a process can die right after the action.
 
 ## Tests

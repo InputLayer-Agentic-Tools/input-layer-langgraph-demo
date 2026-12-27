@@ -21,9 +21,11 @@ class InterviewRefused(Exception):
 
 
 class RateLimited(Exception):
+    """InputLayer cannot answer now: the limit of requests, or a short failure."""
+
     def __init__(self, retry_after: float):
         self.retry_after = retry_after
-        super().__init__(f"Request limit reached, try again in {retry_after:.0f} s")
+        super().__init__(f"InputLayer is busy, try again in {retry_after:.0f} s")
 
 
 class InputLayerClient:
@@ -41,6 +43,10 @@ class InputLayerClient:
         `claim_code`. With `claimed` false, `reason` says why.
         """
         return await self._call("claim_interview_request", {"id": interview_id})
+
+    async def get_interview(self, interview_id: int) -> dict[str, Any]:
+        """The interview as it is now, with new links for its files."""
+        return await self._call("get_interview_request", {"id": interview_id})
 
     async def finish(self, interview_id: int, claim_code: str) -> None:
         """The work is done: nobody can claim this interview again."""
@@ -72,7 +78,7 @@ class InputLayerClient:
                     "params": {"name": tool, "arguments": arguments},
                 },
             )
-        if response.status_code == 429:
+        if response.status_code in (429, 502, 503, 504):
             raise RateLimited(float(response.headers.get("Retry-After", 60)))
         response.raise_for_status()
         body = response.json()

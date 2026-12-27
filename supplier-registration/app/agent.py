@@ -37,7 +37,10 @@ def build_graph(
 
     async def agent(state: State) -> dict[str, Any]:
         messages = [SystemMessage(INSTRUCTION), *state["messages"]]
-        return {"messages": [await model_with_tools.ainvoke(messages)]}
+        reply = await model_with_tools.ainvoke(messages)
+        if not reply.tool_calls and not reply.text:
+            raise RuntimeError("The model gave an empty answer")
+        return {"messages": [reply]}
 
     async def create_interview(state: State, config: RunnableConfig) -> Command:
         calls = state["messages"][-1].tool_calls

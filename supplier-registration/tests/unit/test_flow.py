@@ -1,14 +1,17 @@
 import asyncio
 import json
 
+import httpx
 import pytest
 from langchain.messages import AIMessage
 
-from app.inputlayer import InterviewRefused
+from app.inputlayer import InputLayerClient, InterviewRefused, RateLimited
+from app.main import watch
 from app.runner import AlreadyClaimed
 
 QUESTION = {"label": "tax_id", "question": "What is your tax ID?", "type": "ST"}
-ASK = {"title": "Acme", "respondent_name": "Acme", "questions": [QUESTION]}
+NOTES = {"label": "notes", "question": "Anything else?", "type": "LT"}
+ASK = {"title": "Acme", "respondent_name": "Acme", "questions": [QUESTION, NOTES]}
 SUPPLIER = {"name": "Acme", "tax_id": "123", "contact_email": "a@b.co"}
 
 
@@ -44,10 +47,11 @@ async def test_waits_for_the_person_and_registers(new_process, model, inputlayer
     assert created == {
         "title": "Acme",
         "respondent": {"name": "Acme"},
-        "questions": [{**QUESTION, "required": True}],
+        "questions": [{**QUESTION, "required": True}, {**NOTES, "required": True}],
     }
 
-    inputlayer.answer(101, tax_id="<p>1&amp;23</p>")
+    # Only a long text is HTML: the address of a short one has to stay whole.
+    inputlayer.answer(101, tax_id="Acme <a@b.co>", notes="<p>Tom &amp; Jo</p>")
     async with new_process() as runner:
         assert await runner.waiting() == [101]
         result = await runner.resume(101)
@@ -56,7 +60,10 @@ async def test_waits_for_the_person_and_registers(new_process, model, inputlayer
     assert result == {"said": "Acme is registered.", "url": None}
     assert last_result(model.requests[1]) == {
         "status": "completed",
-        "answers": [{"label": "tax_id", "question": "?", "answer": "1&23"}],
+        "answers": [
+            {"label": "tax_id", "question": "?", "answer": "Acme <a@b.co>"},
+            {"label": "notes", "question": "?", "answer": "Tom & Jo"},
+        ],
     }
     assert last_result(model.requests[2])["status"] == "registered"
     assert len(inputlayer.created) == 1
@@ -167,11 +174,11 @@ async def test_a_process_that_dies_before_finish_does_not_repeat_the_work(
     inputlayer.answer(101, tax_id="123")
 
     async def die(*_):
-        raise ConnectionError
+        raise SystemExit
 
     async with new_process() as runner:
         monkeypatch.setattr(runner.inputlayer, "finish", die)
-        with pytest.raises(ConnectionError):
+        with pytest.raises(SystemExit):
             await runner.resume(101)
     inputlayer.expire_claim(101)
 
@@ -179,6 +186,65 @@ async def test_a_process_that_dies_before_finish_does_not_repeat_the_work(
         assert (await runner.resume(101))["said"] == "Done."
     assert inputlayer.calls[-1] == "finish"
     assert model.replies == []
+
+
+async def test_an_empty_answer_of_the_model_can_be_tried_again(
+    new_process, model, inputlayer
+):
+    await pause(new_process, model, "", REGISTER, "Done.")
+    inputlayer.answer(101, tax_id="123")
+    async with new_process() as runner:
+        with pytest.raises(RuntimeError, match="empty"):
+            await runner.resume(101)
+        assert (await runner.resume(101))["said"] == "Done."
+
+
+async def test_one_failure_does_not_stop_the_other_runs(
+    new_process, model, inputlayer, monkeypatch, capsys
+):
+    model.replies = [INTERVIEW, INTERVIEW]
+    async with new_process() as runner:
+        await runner.start("Register Acme")
+        await runner.start("Register Beta")
+        inputlayer.answer(101, tax_id="1")
+        inputlayer.answer(102, tax_id="2")
+        model.replies = [RuntimeError("503"), "Beta done.", "Acme done."]
+        monkeypatch.setattr("app.main.POLL_SECONDS", 0)
+        await watch(runner)
+    assert "Beta done." in (shown := capsys.readouterr().out)
+    assert "Acme done." in shown
+
+
+async def test_a_run_of_another_database_is_released(new_process, inputlayer):
+    await inputlayer.client().create_interview(
+        title="?", questions=[QUESTION], client_reference="other"
+    )
+    inputlayer.answer(101, tax_id="1")
+    async with new_process() as runner:
+        with pytest.raises(LookupError, match="other"):
+            await runner.resume(101)
+    assert inputlayer.calls[-1] == "release"
+
+
+async def test_shows_the_second_link_even_when_finish_fails(
+    new_process, model, inputlayer, monkeypatch
+):
+    await pause(new_process, model, INTERVIEW)
+    inputlayer.answer(101, tax_id="?")
+
+    async def busy(*_):
+        raise RateLimited(60)
+
+    async with new_process() as runner:
+        monkeypatch.setattr(runner.inputlayer, "finish", busy)
+        assert (await runner.resume(101))["url"] == "https://form.example/102"
+
+
+@pytest.mark.parametrize("status", [429, 502])
+async def test_a_short_failure_of_the_server_can_be_tried_again(inputlayer, status):
+    transport = httpx.MockTransport(lambda _: httpx.Response(status))
+    with pytest.raises(RateLimited):
+        await InputLayerClient(transport=transport).claim(101)
 
 
 async def test_an_interview_of_another_agent_is_refused(

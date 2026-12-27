@@ -49,8 +49,17 @@ class FakeInputLayer:
     def answer(
         self, interview_id: int, status: str = "completed", **answers: Any
     ) -> None:
+        types = {
+            q["label"]: q["type"] for q in self.created[interview_id - 101]["questions"]
+        }
         found = [
-            {"label": label, "answer": value, "text": str(value), "question": "?"}
+            {
+                "label": label,
+                "type": types[label],
+                "answer": value,
+                "text": str(value),
+                "question": "?",
+            }
             for label, value in answers.items()
         ]
         self.interviews[interview_id] |= {"status": status, "answers": found}

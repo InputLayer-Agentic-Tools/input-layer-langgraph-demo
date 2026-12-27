@@ -9,13 +9,14 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 from langchain.chat_models import init_chat_model
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from app.agent import build_graph
-from app.inputlayer import InputLayerClient
+from app.inputlayer import InputLayerClient, RateLimited
 
 DATABASE = "demo.db"
 RUN_SECONDS = 14 * 60  # a claim lasts 15 minutes
@@ -57,7 +58,10 @@ class AgentRunner:
         except BaseException:
             await self.inputlayer.release(interview_id, claim["claim_code"])
             raise
-        await self.inputlayer.finish(interview_id, claim["claim_code"])
+        # The run is saved, so its result matters more than this. Without it, the claim
+        # ends by itself.
+        with contextlib.suppress(RateLimited, httpx.HTTPError):
+            await self.inputlayer.finish(interview_id, claim["claim_code"])
         return result
 
     async def waiting(self) -> list[int]:
@@ -75,6 +79,8 @@ class AgentRunner:
     async def _continue(self, claim: dict[str, Any]) -> dict[str, Any]:
         thread_id = claim["client_reference"]
         state = await self.graph.aget_state(_config(thread_id))
+        if not state.values:
+            raise LookupError(f"No run {thread_id!r} in {DATABASE}")
         for pause in state.interrupts:
             if pause.value["interview_id"] == claim["id"]:
                 return await self._run(
@@ -113,15 +119,17 @@ def _summary(values: dict[str, Any], interrupts: tuple) -> dict[str, Any]:
 
 def _answers(claim: dict[str, Any]) -> dict[str, Any]:
     answers = [
-        {"label": a["label"], "question": a["question"], "answer": _plain(a["answer"])}
+        {
+            "label": a["label"],
+            "question": a["question"],
+            "answer": _plain(a["answer"]) if a["type"] == "LT" else a["answer"],
+        }
         for a in claim.get("answers", [])
     ]
     return {"status": claim["status"], "answers": answers}
 
 
-def _plain(answer: Any) -> Any:
+def _plain(text: str) -> str:
     """A long text comes as HTML from the editor of the interview."""
-    if not isinstance(answer, str):
-        return answer
-    without_tags = re.sub(r"<[^>]+>", " ", answer)
+    without_tags = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()

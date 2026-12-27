@@ -7,10 +7,10 @@ serve: does the same as watch, but InputLayer calls it. Needs a public https add
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import sys
 
-import httpx
 from dotenv import load_dotenv
 
 from app.inputlayer import InterviewRefused, RateLimited
@@ -39,8 +39,9 @@ async def watch(runner: AgentRunner) -> None:
                 print(f"Interview {interview_id}: {error}")
             except RateLimited as error:
                 pause = max(pause, error.retry_after)
-            except httpx.TransportError as error:
-                print(f"No connection, trying again: {error!r}")
+            except Exception as error:
+                # One failure must not stop the other runs.
+                print(f"Interview {interview_id}: failed, trying again: {error!r}")
             else:
                 if result:
                     show(result)
@@ -97,4 +98,5 @@ async def main() -> None:
 
 if __name__ == "__main__":
     load_dotenv()
-    asyncio.run(main())
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(main())
