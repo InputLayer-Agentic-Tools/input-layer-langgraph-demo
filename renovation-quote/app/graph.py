@@ -50,8 +50,8 @@ def build_graph(
     def ask(service: str) -> Callable:
         async def node(state: State) -> dict[str, Any]:
             asked = await agents.questions(service, state["request"])
-            questions = [q.model_dump() for q in asked.questions[:4]]
-            return {"questions": {service: questions}}
+            questions = [q.model_dump() for q in asked.questions if q.question.strip()]
+            return {"questions": {service: questions[:4]}}
 
         return node
 
@@ -227,8 +227,8 @@ def build_graph(
             ]
             if not scope:
                 return _close(f"The customer gave up all the services: {comment}")
-            todo = {*change.affected, *change.add}
-            if not todo and not change.remove:
+            todo = {*change.affected, *change.add} & {*scope}
+            if not todo and scope == state["scope"]:
                 todo = set(scope)  # nobody knows what it affects: check everything
             feedback = [feedback[0] | {"services": sorted(todo)}]
         todo = [s for s in scope if s in todo]
@@ -239,6 +239,7 @@ def build_graph(
                 "todo": todo,
                 "feedback": feedback,
                 "version": state["version"] + 1,
+                "plan": {},  # the old proposal is not valid anymore
             },
         )
 
@@ -248,9 +249,14 @@ def build_graph(
             raise ValueError("The estimates are not the ones that were approved")
         check = await agents.final_check(_in_scope(state))
         feedback = [
-            {"from": "Final check", "services": services, "comment": p.problem}
+            {
+                "from": "Final check",
+                # Without a service that we know, everybody looks at it.
+                "services": [s for s in p.services if s in state["scope"]]
+                or state["scope"],
+                "comment": p.problem,
+            }
             for p in check.problems
-            if (services := [s for s in p.services if s in state["scope"]])
         ]
         if feedback:
             reasons = " ".join(f["comment"] for f in feedback)
@@ -303,7 +309,6 @@ def build_graph(
         return _finish("closed", state)
 
     graph = StateGraph(State)
-    review_nodes = ["open_technical", "open_commercial"]
     graph.add_node("triage", triage, destinations=(*ASK.values(), "closed"))
     graph.add_node("merge_questions", merge_questions)
     graph.add_node("open_details", open_details)
@@ -346,9 +351,11 @@ def build_graph(
     graph.add_edge("open_details", "wait_details")
     graph.add_edge("wait_details", "read_details")
     graph.add_edge("calculate", "check_overlaps")
-    for node in review_nodes:
-        graph.add_edge("check_overlaps", node)
-    graph.add_edge("open_technical", "wait_technical")
+    # One after the other: if one failed while the other was creating its interview, that
+    # one would be created again. The people still answer at the same time.
+    graph.add_edge("check_overlaps", "open_technical")
+    graph.add_edge("open_technical", "open_commercial")
+    graph.add_edge("open_commercial", "wait_technical")
     graph.add_edge("open_commercial", "wait_commercial")
     # Here one edge waits for both: one approval is not enough.
     graph.add_edge(["wait_technical", "wait_commercial"], "evaluate")

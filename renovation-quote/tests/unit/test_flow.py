@@ -6,8 +6,10 @@ from fakes import LIGHTING_WITHOUT_SPOTS
 from PIL import Image
 
 from app import photos
-from app.agents import Change, Problem
+from app.agents import Change, Problem, Question, Questions
+from app.inputlayer import RateLimited
 from app.interviews import ACCEPT, ADJUST, APPROVE, CHANGE, DECLINE, NOT_ACCEPT, REJECT
+from app.view import view
 
 JOHN = {
     "name": "John Smith",
@@ -301,6 +303,51 @@ async def test_the_customer_wants_a_change(quote, agents, change, waiting, total
     assert (await quote.values())["quote"]["total"] == total
 
 
+async def test_an_old_proposal_is_never_shown_for_a_new_version(quote, agents):
+    await quote.start()
+    await quote.details(wanted=("plumbing",))
+    await quote.approve()
+    agents.changes = Change(affected=[], remove=[], add=["painting"])
+    agents.errors = [("estimate painting", RuntimeError("503"))]
+    await quote.answer(
+        "proposal-v1", decision=NOT_ACCEPT, next=CHANGE, change="Paint it too"
+    )
+    for _ in range(2):  # while the painter works, and while the reviewers think
+        async with quote.new_process() as runner:
+            page = view(await runner.history(quote.id), running=False, failure=None)
+        assert page["version"] == 2
+        assert page["proposal"] is None
+        await quote.check()
+
+
+async def test_a_service_named_in_the_wrong_list_is_not_ignored(quote, agents):
+    await quote.start()
+    await quote.details(wanted=("plumbing",))
+    await quote.approve()
+    agents.changes = Change(affected=["painting"], remove=[], add=[])
+    await quote.answer("proposal-v1", decision=NOT_ACCEPT, next=CHANGE, change="Paint")
+    assert agents.calls["estimate plumbing"] == 2
+    assert agents.contexts[-1][1]["comments"] == ["Paint"]
+
+
+async def test_a_problem_without_a_service_still_goes_back(quote, agents):
+    agents.problems = [Problem(services=[], problem="Nobody closes the old holes.")]
+    await quote.start()
+    await quote.details()
+    await quote.approve()
+    assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
+
+
+async def test_an_empty_question_of_a_model_is_left_out(quote, agents, monkeypatch):
+    async def questions(service: str, request: dict) -> Questions:
+        empty = Question(question=" ", type="ST", options=[], known_answer="")
+        return Questions(questions=[empty])
+
+    monkeypatch.setattr(agents, "questions", questions)
+    await quote.start()
+    assert await quote.waiting_for() == {"details"}
+
+
 async def test_the_customer_adds_a_service(quote, agents):
     await quote.start()
     await quote.details(wanted=("plumbing",))
@@ -394,10 +441,60 @@ async def test_a_refused_interview_does_not_repeat_the_other_one(quote, inputlay
     await quote.start()
     inputlayer.refusals = [limit]
     await quote.details()
-    assert len(inputlayer.created) == 2  # one of the two reviews
+    assert len(inputlayer.created) == 1
     await quote.check()
     assert await quote.waiting_for() == {"technical-v1", "commercial-v1"}
     assert len(inputlayer.created) == 3
+
+
+async def test_a_failure_in_one_review_does_not_create_the_other_twice(
+    quote, inputlayer, monkeypatch
+):
+    """A slow creation, cancelled halfway, would leave an interview that nobody knows."""
+    handle = inputlayer._handle
+
+    async def slow(request):
+        response = handle(request)
+        if inputlayer.calls[-1] == "create":
+            await asyncio.sleep(0.1)
+        return response
+
+    monkeypatch.setattr(inputlayer, "_handle", slow)
+    await quote.start()
+    read = inputlayer._get
+    calls = []
+
+    def fails_for_the_review(id: int) -> dict:
+        calls.append(id)
+        # The claim, the details with the photos, and then the links for the review.
+        return {"error": "busy"} if len(calls) == 3 else read(id)
+
+    monkeypatch.setattr(inputlayer, "_get", fails_for_the_review)
+    await quote.details()
+    await quote.check()
+    assert await quote.waiting_for() == {"technical-v1", "commercial-v1"}
+    assert len(inputlayer.created) == 3
+
+
+async def test_the_limit_of_requests_is_respected_with_the_page_open(
+    new_process, inputlayer, monkeypatch
+):
+    async with new_process() as runner:
+        request = runner.start(JOHN)
+        await asyncio.gather(*runner._tasks)
+
+        async def busy(_):
+            raise RateLimited(300)
+
+        monkeypatch.setattr(runner.inputlayer, "claim", busy)
+        await runner._check_quietly(request)
+        checks = []
+        monkeypatch.setattr(runner, "_check_quietly", checks.append)
+        runner.opened(request, now=True)
+        polling = asyncio.create_task(runner.poll())
+        await asyncio.sleep(0.05)
+        polling.cancel()
+        assert checks == []
 
 
 async def test_stops_after_a_refusal_until_somebody_retries(

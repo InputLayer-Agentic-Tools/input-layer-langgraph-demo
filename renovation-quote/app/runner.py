@@ -39,6 +39,7 @@ class QuoteRunner:
         self.failures: dict[str, tuple[int, str]] = {}  # how many, and the last one
         self._locks: dict[str, asyncio.Lock] = {}
         self._due: dict[str, float] = {}
+        self._quiet_until = 0.0  # the limit of requests is of the key, not of a request
         self._tasks: set[asyncio.Task] = set()
 
     async def load(self) -> None:
@@ -61,9 +62,9 @@ class QuoteRunner:
     async def check(self, thread_id: str) -> None:
         """Reads the answers that arrived, and goes on with a run that stopped halfway.
 
-        Safe to call at any time, in two machines: InputLayer lets only one process claim
-        each interview. The lock is for two answers that arrive together: resuming the
-        same thread twice at the same time saves both answers and stops the graph.
+        Safe to call at any time in this process. The lock is for two answers that arrive
+        together: resuming the same thread twice at the same time saves both answers and
+        stops the graph. More than one process needs a lock that they share.
         """
         lock = self._locks.setdefault(thread_id, asyncio.Lock())
         async with lock:
@@ -103,7 +104,7 @@ class QuoteRunner:
         """Asks InputLayer for news, forever. A webhook does the same without asking."""
         while True:
             now = time.monotonic()
-            for thread_id in list(self.requests):
+            for thread_id in list(self.requests) if now >= self._quiet_until else []:
                 if self._due.get(thread_id, 0) <= now and thread_id not in self.running:
                     self._due[thread_id] = now + SLOW_POLL_SECONDS
                     # In the background: a long run must not hold the other requests.
@@ -114,7 +115,8 @@ class QuoteRunner:
         try:
             await self.check(thread_id)
         except RateLimited as error:
-            self._due[thread_id] = time.monotonic() + error.retry_after
+            self._quiet_until = time.monotonic() + error.retry_after
+            self._due[thread_id] = self._quiet_until
 
     async def state(self, thread_id: str) -> StateSnapshot:
         return await self.graph.aget_state(_config(thread_id))

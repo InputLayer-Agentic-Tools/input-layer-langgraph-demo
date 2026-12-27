@@ -288,6 +288,8 @@ def _problems(arguments: dict) -> list[str]:
             problems += [f"{label}: {f} not accepted" for f in set(q) - FIELDS[kind]]
             if not re.fullmatch(r"[a-z][a-z0-9_]{0,59}", label) or label in asked:
                 problems.append(f"{label}: wrong or repeated label")
+            if not q["question"].strip():
+                problems.append(f"{label}: empty question")
             options = q.get("options", [])
             if kind == "MUL" and (len(options) < 2 or len(set(options)) < len(options)):
                 problems.append(f"{label}: wrong options")

@@ -5,7 +5,7 @@ import io
 from pathlib import Path
 
 import httpx
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 
 MAX_BYTES = 30 * 1024 * 1024
 MAX_SIDE = 1600
@@ -38,7 +38,7 @@ def _convert(content: bytes, path: Path) -> bool:
         with Image.open(io.BytesIO(content)) as image:
             image.draft("RGB", (MAX_SIDE, MAX_SIDE))
             photo = ImageOps.exif_transpose(image).convert("RGB")
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+    except Exception:  # a damaged file raises almost any error
         return False
     photo.thumbnail((MAX_SIDE, MAX_SIDE))
     path.parent.mkdir(parents=True, exist_ok=True)
