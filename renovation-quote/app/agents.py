@@ -44,7 +44,7 @@ class Triage(BaseModel):
         description="Services that the request may need. Empty if it needs none of them."
     )
     area_m2: float = Field(
-        description="Size of the room, if the request says it. Else 0."
+        description="Size of the room in square meters, if the request says it. Else 0."
     )
     home_type: Literal["House", "Apartment", "unknown"]
 
@@ -183,7 +183,9 @@ class Agents:
         task = (
             "Estimate your part, and only yours. Prices are illustrative, in US dollars: "
             "you can propose plausible products and prices. Say in the assumptions what "
-            "you concluded from a photo."
+            "you concluded from a photo. Use the sizes and quantities that the customer "
+            "gave, in the same unit, also when they look too big or too small: then write "
+            "it in to_confirm."
         )
         if context.get("previous_estimate"):
             task += (

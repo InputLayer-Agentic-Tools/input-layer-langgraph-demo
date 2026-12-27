@@ -18,7 +18,7 @@ JOHN = {
     "description": "A small leak under the sink. The paint of the ceiling is peeling.",
 }
 ALL = ("plumbing", "electrical", "painting")
-TECHNICAL = {"scope_ok": True, "hours_ok": True, "visit": False}
+TECHNICAL = {"scope_ok": True, "hours_ok": True, "visit": False, "dependency": False}
 COMMERCIAL = {"prices_ok": True, "duplicates": False, "terms_ok": True}
 
 
@@ -104,7 +104,7 @@ async def test_everybody_approves_and_the_customer_pays(quote, inputlayer, agent
     outcome = (await quote.values())["outcome"]
     assert outcome["status"] == "contracted"
     assert "$910" in outcome["reason"]
-    assert "demonstration" in outcome["reason"]
+    assert "test payment" in outcome["reason"]
     assert len(inputlayer.created) == 4
     assert all(i["finished"] for i in inputlayer.interviews.values())
     assert {c["client_reference"] for c in inputlayer.created} == {quote.id}
@@ -267,7 +267,8 @@ async def test_the_technical_answers_become_conditions(quote, inputlayer):
     await quote.answer(
         "technical-v1",
         decision=APPROVE,
-        **TECHNICAL | {"visit": True, "dependency": "Paint after the leak is fixed."},
+        **TECHNICAL | {"visit": True, "dependency": True},
+        dependency_how="<p>Paint after the leak is fixed.</p>",
     )
     await quote.answer("commercial-v1", decision=APPROVE, **COMMERCIAL)
     schedule = inputlayer.questions(104)["part_5"]["question"]
@@ -301,6 +302,41 @@ async def test_the_customer_wants_a_change(quote, agents, change, waiting, total
         return
     assert await quote.waiting_for() == {"technical-v2", "commercial-v2"}
     assert (await quote.values())["quote"]["total"] == total
+
+
+async def test_the_unit_of_the_size_reaches_the_specialists(quote, agents):
+    await quote.start()
+    await quote.details()
+    for _, context, _ in agents.contexts:
+        assert context["about_the_room"][0]["answer"] == "6 m²"
+
+
+async def test_no_dependency_is_not_a_condition(quote, inputlayer):
+    await quote.start()
+    await quote.details()
+    assert "dependency_how" in inputlayer.questions(
+        await quote.interview("technical-v1")
+    )
+    await quote.approve()
+    plan = (await quote.values())["plan"]
+    assert plan["conditions"] == ["The ceiling has to be dry."]
+
+
+async def test_approving_what_is_wrong_needs_a_reason(quote, inputlayer):
+    await quote.start()
+    await quote.details()
+    await quote.answer("technical-v1", decision=APPROVE, **TECHNICAL)
+    contradiction = COMMERCIAL | {"decision": APPROVE, "duplicates": True}
+    review = await quote.interview("commercial-v1")
+    with pytest.raises(AssertionError, match="duplicates_why has no answer"):
+        inputlayer.answer(review, **contradiction)
+    with pytest.raises(AssertionError, match="prices_ok_why is hidden"):
+        inputlayer.answer(review, **contradiction, prices_ok_why="x")
+    why = "<p>John keeps his rollers as spares.</p>"
+    await quote.answer("commercial-v1", **contradiction, duplicates_why=why)
+    assert await quote.waiting_for() == {"proposal-v1"}
+    log = (await quote.values())["log"]
+    assert "Michael: approve. John keeps his rollers as spares." in log
 
 
 async def test_an_old_proposal_is_never_shown_for_a_new_version(quote, agents):
@@ -384,8 +420,7 @@ async def test_silence_is_never_an_approval(quote, key):
     assert "in time" in outcome["reason"]
 
 
-async def test_the_payment_of_inputlayer(quote, inputlayer, monkeypatch):
-    monkeypatch.setenv("SANDBOX_PAYMENT", "false")
+async def test_the_payment_screen_in_test_mode(quote, inputlayer):
     await quote.start()
     await quote.details()
     await quote.approve()
@@ -396,29 +431,32 @@ async def test_the_payment_of_inputlayer(quote, inputlayer, monkeypatch):
         "allow_pay_later": False,
         "show_if": {"label": "decision", "value": ACCEPT},
     }
-    assert "deposit" not in inputlayer.questions(104)
+    assert "4242" in inputlayer.questions(104)["deposit"]["question"]
     await quote.answer("proposal-v1", decision=ACCEPT)
     outcome = (await quote.values())["outcome"]
     assert outcome["reason"] == "Deposit of $910 confirmed (test payment)."
 
 
-async def test_never_shows_a_link_that_charges_real_money(
-    quote, inputlayer, new_process, monkeypatch
+@pytest.mark.parametrize("case", ["switched off", "no payments", "real money"])
+async def test_a_message_takes_the_place_of_the_payment_screen(
+    quote, inputlayer, monkeypatch, case
 ):
-    monkeypatch.setenv("SANDBOX_PAYMENT", "false")
-    inputlayer.test_payment = False
+    if case == "switched off":
+        monkeypatch.setenv("SANDBOX_PAYMENT", "false")
+    inputlayer.accepts_payment = case != "no payments"
+    inputlayer.test_payment = case != "real money"
     await quote.start()
     await quote.details()
-    async with new_process() as runner:
-        for key, answers in (("technical", TECHNICAL), ("commercial", COMMERCIAL)):
-            inputlayer.answer(
-                await quote.interview(f"{key}-v1"), decision=APPROVE, **answers
-            )
-        for _ in range(3):
-            await runner.check(quote.id)
-        assert "test payment" in runner.failures[quote.id][1]
-    assert "proposal-v1" not in (await quote.values())["interviews"]
-    assert len(inputlayer.created) == 4  # it stopped at the first failure
+    await quote.approve()
+    # Only a real payment costs one more interview, and nobody gets its link.
+    assert len(inputlayer.created) == (5 if case == "real money" else 4)
+    assert "payment" not in inputlayer.created[-1]
+    shown = await quote.interview("proposal-v1")
+    assert shown == 100 + len(inputlayer.created)
+    assert "no card is needed" in inputlayer.questions(shown)["deposit"]["question"]
+    await quote.answer("proposal-v1", decision=ACCEPT)
+    outcome = (await quote.values())["outcome"]
+    assert outcome["reason"] == "Deposit of $910 confirmed (demonstration payment)."
 
 
 async def test_goes_on_from_the_step_that_failed(

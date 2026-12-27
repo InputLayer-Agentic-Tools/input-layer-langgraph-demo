@@ -101,7 +101,7 @@ def test_a_question_of_an_agent_is_always_accepted(monkeypatch, asked, sent):
 
 
 @pytest.mark.parametrize("value", ["false", "False "])
-def test_only_an_explicit_false_asks_for_a_payment(monkeypatch, value):
+def test_only_an_explicit_false_leaves_the_payment_out(monkeypatch, value):
     monkeypatch.setenv("SANDBOX_PAYMENT", value)
     assert not interviews.sandbox_payment()
     for other in ("", "no", "true"):

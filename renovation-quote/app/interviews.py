@@ -96,14 +96,15 @@ def technical(state: State, photos: list[str]) -> dict[str, Any]:
         _yes_no("scope_ok", "Does this scope solve the request?"),
         _yes_no("hours_ok", "Are the materials and the hours reasonable?"),
         _yes_no("visit", "Is a visit needed before the work starts?"),
-        {
-            "type": "ST",
-            "label": "dependency",
-            "question": "Does one service depend on another? Write how, for the proposal.",
-            "required": False,
-        },
+        _yes_no("dependency", "Does one service depend on another?"),
+        _long("dependency_how", "How? The customer reads it in the proposal.")
+        | {"show_if": {"label": "dependency", "value": True}},
     ]
-    return _review(state, "technical", pictures, checks)
+    wrong = {
+        "scope_ok": (False, "the scope does not solve the request"),
+        "hours_ok": (False, "the materials or the hours are not reasonable"),
+    }
+    return _review(state, "technical", pictures, checks, wrong)
 
 
 def commercial(state: State) -> dict[str, Any]:
@@ -119,11 +120,19 @@ def commercial(state: State) -> dict[str, Any]:
             "terms_ok", "Are the terms correct: 50% now and 50% when the work ends?"
         ),
     ]
-    return _review(state, "commercial", [total], checks)
+    wrong = {
+        "prices_ok": (False, "the prices are not acceptable"),
+        "duplicates": (True, "something is charged twice, or already bought"),
+        "terms_ok": (False, "the terms are not correct"),
+    }
+    return _review(state, "commercial", [total], checks, wrong)
 
 
-def proposal(state: State) -> dict[str, Any]:
-    """Fourth interview: the customer reads, decides and pays in the same place."""
+def proposal(state: State, charge: bool = False) -> dict[str, Any]:
+    """Fourth interview: the customer reads, decides and pays in the same place.
+
+    With `charge`, the last step is the payment screen of InputLayer, in test mode.
+    """
     deposit = usd(state["quote"]["deposit"])
     accepts = {"label": "decision", "value": ACCEPT}
     refuses = {"label": "decision", "value": NOT_ACCEPT}
@@ -131,12 +140,15 @@ def proposal(state: State) -> dict[str, Any]:
         _message(f"part_{i}", render(part)) for i, part in enumerate(parts(state), 1)
     ]
     decision = [_choice("decision", "What do you want to do?", [ACCEPT, NOT_ACCEPT])]
-    if sandbox_payment():
-        text = (
-            f"<p><b>Deposit: {deposit}</b></p><p>This is a demonstration: no money is "
-            "charged and no card is needed. Finishing this interview confirms the deposit.</p>"
-        )
-        decision.append(_message("deposit", text) | {"show_if": accepts})
+    text = (
+        "This is a test payment: no real money moves. In the next step, use the card "
+        "4242 4242 4242 4242, any future date and any security code."
+        if charge
+        else "This is a demonstration: no money is charged and no card is needed. "
+        "Finishing this interview confirms the deposit."
+    )
+    note = _message("deposit", f"<p><b>Deposit: {deposit}</b></p><p>{text}</p>")
+    decision.append(note | {"show_if": accepts})
     decision += [
         _choice("next", "What do you prefer?", [CHANGE, DECLINE])
         | {"show_if": refuses},
@@ -153,7 +165,7 @@ def proposal(state: State) -> dict[str, Any]:
             {"name": "Your decision", "color": "orange", "questions": decision},
         ],
     }
-    if not sandbox_payment():
+    if charge:
         arguments["payment"] = {
             "description": f"Proposal no. {state['number']}, deposit of 50%",
             "currency": "USD",
@@ -172,7 +184,7 @@ def proposal(state: State) -> dict[str, Any]:
 
 
 def sandbox_payment() -> bool:
-    """Only an explicit false asks InputLayer for a payment."""
+    """Whether to ask InputLayer for its payment screen, in test mode."""
     return os.getenv("SANDBOX_PAYMENT", "true").strip().lower() != "false"
 
 
@@ -197,7 +209,13 @@ def read_details(result: dict[str, Any], proposed: list[str]) -> dict[str, Any]:
             files[topic] = answer["answer"]
         else:
             by_topic[topic].append(
-                {"question": answer["question"], "answer": answer["text"]}
+                {
+                    "question": answer["question"],
+                    # A number alone lets a model choose the unit.
+                    "answer": f"{answer['text']} m²"
+                    if label == "area_m2"
+                    else answer["text"],
+                }
             )
     return {"scope": scope, "answers": by_topic, "files": files}
 
@@ -211,7 +229,8 @@ def read_review(result: dict[str, Any], scope: list[str]) -> dict[str, Any]:
         "services": [SERVICE_KEYS[name] for name in answers.get("services", [])]
         or scope,
         "visit": answers.get("visit") is True,
-        "dependency": answers.get("dependency", ""),
+        "dependency": plain(answers.get("dependency_how", "")),
+        "notes": [plain(a) for label, a in answers.items() if label.endswith("_why")],
     }
 
 
@@ -230,8 +249,13 @@ def plain(text: str) -> str:
 
 
 def _review(
-    state: State, kind: str, extra: list[dict], checks: list[dict]
+    state: State,
+    kind: str,
+    extra: list[dict],
+    checks: list[dict],
+    wrong: dict[str, tuple[bool, str]],
 ) -> dict[str, Any]:
+    """`wrong` has, for each check, the answer that is a problem and what it means."""
     name, version = REVIEWERS[kind], state["version"]
     request = (
         f"<p><b>{html.escape(state['request']['name'])} wrote:</b></p>"
@@ -255,6 +279,13 @@ def _review(
         )
         comments.append(services | {"allowMultipleItems": True})
     show = {"show_if": {"label": "decision", "value": [ADJUST, REJECT]}}
+    approves = {"label": "decision", "value": APPROVE}
+    # Approving what they said is wrong can be right, but not by accident.
+    reasons = [
+        _long(f"{label}_why", f"You approve, but you said that {what}. Why go ahead?")
+        | {"show_if": [approves, {"label": label, "value": answer}]}
+        for label, (answer, what) in wrong.items()
+    ]
     decision = _choice("decision", "Your decision", [APPROVE, ADJUST, REJECT]) | {
         "description": "If something above is not right, ask for changes. "
         "Reject closes the request."
@@ -275,7 +306,12 @@ def _review(
                 {
                     "name": "Your review",
                     "color": "orange",
-                    "questions": [*checks, decision, *(c | show for c in comments)],
+                    "questions": [
+                        *checks,
+                        decision,
+                        *reasons,
+                        *(c | show for c in comments),
+                    ],
                 },
             ],
         },
@@ -348,6 +384,8 @@ def _photos(label: str, question: str) -> dict[str, Any]:
         "question": question,
         "required": False,
         "allowLooping": True,
+        # The interview lets the person go on during an upload, and then loses the photo.
+        "description": "Wait until each photo is uploaded before you go on.",
     }
 
 

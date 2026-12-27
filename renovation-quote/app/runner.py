@@ -176,7 +176,7 @@ class QuoteRunner:
         logger.error("Request %s failed", thread_id, exc_info=error)
         count, _ = self.failures.get(thread_id, (0, ""))
         # What InputLayer refuses, such as the monthly limit, does not change by itself.
-        final = isinstance(error, (InterviewRefused, PermissionError, LookupError))
+        final = isinstance(error, (InterviewRefused, LookupError))
         self.failures[thread_id] = (
             MAX_FAILURES if final else count + 1,
             f"{type(error).__name__}: {error}",

@@ -18,13 +18,17 @@ from langgraph.types import Command, interrupt
 
 from app import calculator, interviews, photos
 from app.agents import Agents
-from app.inputlayer import InputLayerClient
+from app.inputlayer import InputLayerClient, InterviewRefused
 from app.interviews import ACCEPT, ADJUST, APPROVE, CHANGE, REJECT
 from app.state import REVIEWERS, SERVICES, SPECIALISTS, State
 
 MAX_RETURNS = 2  # of the final check, for each request
 ASK = {service: f"ask_{name}" for service, name in SPECIALISTS.items()}
 ESTIMATE = {service: f"estimate_{name}" for service, name in SPECIALISTS.items()}
+
+
+class RealPayment(Exception):
+    """InputLayer would charge real money, and this demo never does."""
 
 
 def build_graph(
@@ -92,7 +96,17 @@ def build_graph(
         return await _open(_key("commercial", state), review, config)
 
     async def open_proposal(state: State, config: RunnableConfig) -> dict[str, Any]:
-        return await _open(_key("proposal", state), interviews.proposal(state), config)
+        key = _key("proposal", state)
+        if interviews.sandbox_payment():
+            try:
+                return await _open(key, interviews.proposal(state, charge=True), config)
+            except InterviewRefused as refused:
+                if not _only_about_the_payment(refused):
+                    raise
+            except RealPayment:
+                pass  # nobody gets that link
+        # This workspace has no test payments: a message takes the place of the screen.
+        return await _open(key, interviews.proposal(state), config)
 
     async def _open(
         key: str, interview: dict[str, Any], config: RunnableConfig
@@ -105,9 +119,7 @@ def build_graph(
             client_reference=config["configurable"]["thread_id"],
         )
         if "payment" in arguments and created["payment"]["test"] is not True:
-            raise PermissionError(
-                "This demo only accepts a test payment. Nobody got a link."
-            )
+            raise RealPayment
         opened = interview | {"id": created["id"], "url": created["interview_url"]}
         return {"interviews": {key: opened}}
 
@@ -193,7 +205,12 @@ def build_graph(
             kind: interviews.read_review(result, state["scope"])
             for kind, result in reviews.items()
         }
-        log = [f"{REVIEWERS[k]}: {r['decision'].lower()}." for k, r in read.items()]
+        log = [
+            " ".join(
+                [f"{REVIEWERS[kind]}: {review['decision'].lower()}.", *review["notes"]]
+            )
+            for kind, review in read.items()
+        ]
         for kind, review in read.items():
             if review["decision"] == REJECT:
                 reason = f"{REVIEWERS[kind]} rejected it: {review['comment']}"
@@ -380,6 +397,12 @@ def _close(reason: str, log: list[str] | None = None) -> Command:
 def _finish(status: Literal["contracted", "closed"], state: State) -> dict[str, Any]:
     reason = state["outcome"]["reason"]
     return {"outcome": {"status": status, "reason": reason}, "log": [reason]}
+
+
+def _only_about_the_payment(refused: InterviewRefused) -> bool:
+    """The workspace has no payments, or no Stripe account. Nothing was created."""
+    problems = refused.payload.get("problems") or []
+    return bool(problems) and all(p.get("path") == "payment" for p in problems)
 
 
 def _in_scope(state: State) -> dict[str, dict]:

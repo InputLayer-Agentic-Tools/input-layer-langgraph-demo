@@ -139,6 +139,7 @@ class FakeInputLayer:
         self.refusals: list[dict] = []
         self.calls: list[str] = []
         self.test_payment = True
+        self.accepts_payment = True
 
     def client(self) -> InputLayerClient:
         return InputLayerClient(transport=httpx.MockTransport(self._handle))
@@ -201,7 +202,12 @@ class FakeInputLayer:
         if self.refusals:
             return self.refusals.pop(0)
         if problems := _problems(arguments):
-            return {"error": "invalid_request", "problems": problems}
+            listed = [{"path": p.split(":")[0], "issue": p} for p in problems]
+            return {"error": "invalid_request", "problems": listed}
+        if "payment" in arguments and not self.accepts_payment:
+            issue = "This workspace cannot receive payments yet."
+            problem = {"path": "payment", "issue": issue, "fix": "Connect Stripe."}
+            return {"error": "invalid_request", "problems": [problem]}
         self.created.append(arguments)
         interview_id = 100 + len(self.created)
         self.interviews[interview_id] = {

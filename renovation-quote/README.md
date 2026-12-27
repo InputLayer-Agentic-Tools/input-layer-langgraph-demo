@@ -51,6 +51,8 @@ opens in a new tab, and the page follows the agents.
 - **Leave the painting out.** Its questions disappear, and the painter does nothing.
 - **As Michael, ask to take the LED spots out.** Only the electrician works again, and both
   reviewers get version 2. The approval of version 1 does not count.
+- **As Michael, say that something is charged twice, and approve anyway.** The interview asks
+  why, and the reason stays in "What happened".
 - **Stop the server with Ctrl+C while somebody has to answer.** Answer, start it again, and it
   goes on.
 
@@ -85,12 +87,17 @@ shows all of it, and the last interview shows it in parts, before the decision.
 
 ## The deposit
 
-With `SANDBOX_PAYMENT=true`, the default, the interview shows the amount and says that it is a
-demonstration. Finishing it confirms the deposit, and no money moves.
+With `SANDBOX_PAYMENT=true`, the default, the last step of the proposal is the payment screen
+of InputLayer, in test mode. Pay with the test card of Stripe: `4242 4242 4242 4242`, any
+future date and any security code.
 
-With `false`, the interview has the payment of InputLayer. It only works in workspaces that
-can receive payments, and this demo only shows the link if InputLayer says that it is a test
-payment. **It never charges real money.**
+If your workspace has no test payments, or with `false`, a message with the amount takes the
+place of that screen, and finishing the interview confirms the deposit. In a workspace that
+charges real money, the demo discards the first proposal interview and creates another one
+without the payment.
+
+**It never charges real money**: it only shows the link of a payment that InputLayer says is a
+test.
 
 ## Before you use it for real
 
