@@ -54,16 +54,17 @@ sequenceDiagram
 
 The simplest case. A supplier has to be registered, but some data is missing. The agent notices
 it, writes the questions, creates an interview and stops. You give the link to the supplier.
-When they answer, another process resumes the agent, and it finishes the registration. The registration is simulated: your
-supplier database goes there.
+When they answer, another process resumes the agent, and it finishes the registration.
+The registration is simulated: your supplier database goes there.
 
 ### 2. Renovation quote: a multi-agent workflow with two approvers
 
-This one is closer to real life. A customer describes a problem at home and asks for a service. From there:
+This one is closer to real life. A customer describes a problem at home and asks for a
+service. From there:
 
 1. **Specialist agents collect the details.** A manager agent finds who is needed: the
-   plumber, the electrician or the painter. Each one writes its key questions. The customer gets one interview with all of them, and a place to
-   send photos of each problem.
+   plumber, the electrician or the painter. Each one writes its key questions.
+   The customer gets one interview with all of them, and a place to send photos of each problem.
 2. **The agents prepare the quote**, and code does the math.
 3. **Two people review it at the same time**, one the technical part and the other the
    commercial part. The proposal is blocked until both approve the same version. If one asks for
