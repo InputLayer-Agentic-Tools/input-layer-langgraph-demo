@@ -68,7 +68,7 @@ when they have answered, and only then run it.
 - **The agent asks again:** it prints a new link and keeps waiting. Give them that link.
 - **The supplier is registered:** it prints the final message of the agent. Pass it on, and say
   that another process continued from where the first one stopped.
-- **The interview expired:** the agent says so and registers nothing. Offer a new run.
+- **The interview expired or was canceled:** the agent says so and registers nothing. Offer a new run.
 
 It ends when no interview of this database is waiting, also from older runs.
 

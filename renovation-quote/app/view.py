@@ -134,8 +134,8 @@ def _inbox(
     for key, interview in values.get("interviews", {}).items():
         result = values.get("results", {}).get(key)
         status = "answered" if result else "pending"
-        if result and result["status"] == "expired":
-            status = "expired"
+        if result and result["status"] != "completed":
+            status = result["status"]  # expired or canceled
         rows.append(
             {
                 "key": key,

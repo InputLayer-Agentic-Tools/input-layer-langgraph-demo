@@ -113,14 +113,15 @@ async def test_does_not_register_in_the_same_step_that_asks(new_process, model):
     assert "First wait" in last_result(state.values["messages"])["error"]
 
 
-async def test_the_agent_is_told_that_the_interview_expired(
-    new_process, model, inputlayer
+@pytest.mark.parametrize("status", ["expired", "canceled"])
+async def test_the_agent_is_told_that_the_interview_ended_without_answers(
+    new_process, model, inputlayer, status
 ):
     await pause(new_process, model, "Acme did not answer.")
-    inputlayer.answer(101, status="expired")
+    inputlayer.answer(101, status=status)
     async with new_process() as runner:
         assert (await runner.resume(101))["said"] == "Acme did not answer."
-    assert last_result(model.requests[1]) == {"status": "expired", "answers": []}
+    assert last_result(model.requests[1]) == {"status": status, "answers": []}
 
 
 async def test_can_ask_a_second_time(new_process, model, inputlayer):
