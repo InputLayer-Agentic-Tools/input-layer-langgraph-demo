@@ -496,17 +496,24 @@ async def test_the_customer_declines(quote):
 
 
 @pytest.mark.parametrize("key", ["details", "commercial-v1", "proposal-v1"])
-async def test_silence_is_never_an_approval(quote, key):
+@pytest.mark.parametrize(
+    "status, reason",
+    [("expired", "in time"), ("canceled", "the interview was canceled")],
+)
+async def test_silence_is_never_an_approval(quote, key, status, reason):
     await quote.start()
     if key != "details":
         await quote.details()
         await quote.answer("technical-v1", decision=APPROVE, **TECHNICAL)
     if key == "proposal-v1":
         await quote.answer("commercial-v1", decision=APPROVE, **COMMERCIAL)
-    await quote.answer(key, status="expired")
-    outcome = (await quote.values())["outcome"]
-    assert outcome["status"] == "closed"
-    assert "in time" in outcome["reason"]
+    await quote.answer(key, status=status)
+    async with quote.new_process() as runner:
+        history = await runner.history(quote.id)
+    page = view(history, running=False, failure=None)
+    assert page["status"] == "closed"
+    assert reason in page["headline"]
+    assert {m["key"]: m["status"] for m in page["inbox"]}[key] == status
 
 
 async def test_the_payment_screen_in_test_mode(quote, inputlayer):

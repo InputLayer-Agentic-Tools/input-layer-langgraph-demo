@@ -147,8 +147,9 @@ def build_graph(
         return node
 
     async def read_details(state: State, config: RunnableConfig) -> Command:
-        if state["results"]["details"]["status"] == "expired":
-            return _close("The customer did not answer in time.")
+        details = state["results"]["details"]
+        if details["status"] != "completed":
+            return _close(_no_answer(details, "The customer"))
         # Read again: the links of the photos expire, and this node can run much later.
         result = await inputlayer.get_interview(state["interviews"]["details"]["id"])
         read = interviews.read_details(result, state["proposed"])
@@ -238,8 +239,8 @@ def build_graph(
             for kind in ("technical", "commercial")
         }
         for kind, result in reviews.items():
-            if result["status"] == "expired":
-                return _close(f"{REVIEWERS[kind]} did not answer in time.")
+            if result["status"] != "completed":  # expired or canceled
+                return _close(_no_answer(result, REVIEWERS[kind]))
         read = {
             kind: interviews.read_review(result) for kind, result in reviews.items()
         }
@@ -362,8 +363,8 @@ def build_graph(
 
     def read_decision(state: State) -> Command:
         result = state["results"][_key("proposal", state)]
-        if result["status"] == "expired":
-            return _close("The customer did not answer the proposal in time.")
+        if result["status"] != "completed":
+            return _close(_no_answer(result, "The customer"))
         read = interviews.read_proposal(result)
         if read["decision"] == CHANGE:
             feedback = {"from": "Customer", "services": [], "comment": read["comment"]}
@@ -459,6 +460,13 @@ def _affected(
         return marked
     # Nobody knows what it affects: check everything, unless a service just went out.
     return scope if scope == old_scope else []
+
+
+def _no_answer(result: dict[str, Any], who: str) -> str:
+    """Why an interview ended without the answers of the person."""
+    if result["status"] == "canceled":
+        return f"{who} did not answer: the interview was canceled."
+    return f"{who} did not answer in time."
 
 
 def _close(reason: str, log: list[str] | None = None) -> Command:

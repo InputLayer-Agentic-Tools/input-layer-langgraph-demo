@@ -46,6 +46,7 @@ const MAIL = {
   pending: "Waiting for an answer",
   answered: "Answered",
   expired: "Expired",
+  canceled: "Canceled",
   "not sent": "Not sent yet",
 };
 
